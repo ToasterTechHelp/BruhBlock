@@ -1,0 +1,11 @@
+# Secrets: never commit these
+credentials.json
+token.json
+
+# Local data
+bruhblock.db
+*.csv
+
+.venv/
+__pycache__/
+.pytest_cache/
