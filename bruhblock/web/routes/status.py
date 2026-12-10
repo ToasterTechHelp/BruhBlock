@@ -14,8 +14,7 @@ router = APIRouter()
 
 def status_context(request: Request, conn) -> dict:
     account = request.app.state.account.state
-    runner = request.app.state.runner
-    active = runner.active() or account.busy
+    active = request.app.state.scans.active() or request.app.state.actions.active() or account.busy
     jobs = repo.latest_jobs(conn)
     runs = [j for j in (jobs.get(action_jobs.UNSUBSCRIBE), jobs.get(action_jobs.RESTORE)) if j]
     return dict(
@@ -46,7 +45,7 @@ def status(request: Request, was_active: int = 0, conn=Depends(db)):
 @router.post("/scan/{kind}", response_class=HTMLResponse)
 def start_scan(request: Request, kind: str, conn=Depends(db)):
     if kind in scan_jobs.JOBS:
-        request.app.state.runner.start(kind)
+        request.app.state.scans.start(kind)
     return _status(request, conn)
 
 

@@ -1,6 +1,8 @@
 """Background jobs, run one at a time in a worker thread inside the server.
 
-Scans share one Gmail quota, so they run in order rather than together.
+Each runner is one queue. The app has two: scans (they share one Gmail quota, so
+they run in order rather than together) and actions (unsubscribe, trash, undo),
+so an action never waits behind a long scan.
 Progress is saved to the jobs table, so the page shows it after a refresh. If
 the server stops mid-job, the job is marked 'interrupted' at the next start and
 the page offers to resume it. Resuming is safe: scans skip what's cached, and

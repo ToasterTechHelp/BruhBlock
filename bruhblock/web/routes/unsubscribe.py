@@ -55,7 +55,7 @@ def trash_preview_start(request: Request, subs: list[int] = Form(...), trash: in
     if not trash:
         return render(request, "_trash_preview.html", job=None, sending=sending)
     try:
-        job_id = action_jobs.start_find_mail(request.app.state.runner, conn, subs)
+        job_id = action_jobs.start_find_mail(request.app.state.actions, conn, subs)
     except action_jobs.Refused as exc:
         return _refused(exc)
     return _preview(request, conn, job_id, sending)
@@ -79,7 +79,7 @@ def run(request: Request, subs: list[int] = Form(...), trash: int = Form(0),
     try:
         if trash and find_job is None:
             raise action_jobs.Refused("The trash preview isn't finished yet.")
-        action_jobs.start_unsubscribe(request.app.state.runner, conn, subs, find_job if trash else None)
+        action_jobs.start_unsubscribe(request.app.state.actions, conn, subs, find_job if trash else None)
     except action_jobs.Refused as exc:
         return _refused(exc)
     return HTMLResponse("", headers=TO_DONE)
@@ -110,7 +110,7 @@ def done_body(request: Request, conn=Depends(db)):
 @router.post("/retry")
 def retry(request: Request, subs: list[int] = Form(...), conn=Depends(db)):
     try:
-        action_jobs.start_retry(request.app.state.runner, conn, subs)
+        action_jobs.start_retry(request.app.state.actions, conn, subs)
     except action_jobs.Refused as exc:
         return _refused(exc)
     return HTMLResponse("", headers=TO_DONE)
@@ -119,7 +119,7 @@ def retry(request: Request, subs: list[int] = Form(...), conn=Depends(db)):
 @router.post("/undo/{job_id}")
 def undo(request: Request, job_id: int, conn=Depends(db)):
     try:
-        action_jobs.start_undo(request.app.state.runner, conn, job_id)
+        action_jobs.start_undo(request.app.state.actions, conn, job_id)
     except action_jobs.Refused as exc:
         return _refused(exc)
     return HTMLResponse("", headers=TO_DONE)
@@ -128,7 +128,7 @@ def undo(request: Request, job_id: int, conn=Depends(db)):
 @router.post("/resume/{job_id}")
 def resume(request: Request, job_id: int, conn=Depends(db)):
     try:
-        action_jobs.resume(request.app.state.runner, conn, job_id)
+        action_jobs.resume(request.app.state.actions, conn, job_id)
     except action_jobs.Refused as exc:
         return _refused(exc)
     return HTMLResponse("", headers=TO_DONE)

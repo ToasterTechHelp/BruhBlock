@@ -57,7 +57,12 @@ def create_app(*, check_account: bool = True) -> FastAPI:
     token = security.new_token()
     app.add_middleware(security.LocalOnlyMiddleware, token=token)
     app.state.account = account
-    app.state.runner = JobRunner({**scan_jobs.JOBS, **action_jobs.JOBS}, on_error=on_job_error)
+    # Two queues: scans run one at a time (they'd compete for Gmail's quota), and
+    # unsubscribe / trash / undo jobs run in their own queue so they never wait
+    # behind a long scan. They're small; if both together hit Gmail's rate limit,
+    # Gmail calls retry and the scan's pacing slows down.
+    app.state.scans = JobRunner(scan_jobs.JOBS, on_error=on_job_error)
+    app.state.actions = JobRunner(action_jobs.JOBS, on_error=on_job_error)
     app.state.templates = make_templates(token)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 

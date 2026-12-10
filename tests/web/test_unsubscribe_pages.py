@@ -15,7 +15,7 @@ def client(monkeypatch):
                         lambda r: unsubscriber.Outcome(r.item_id, True, 200, "Sent (HTTP 200)."))
     with TestClient(create_app(check_account=False), base_url="http://127.0.0.1:8765") as c:
         c.headers["X-CSRF-Token"] = c.app.state.templates.env.globals["csrf_token"]
-        c.app.state.runner = SyncRunner()
+        c.app.state.actions = SyncRunner()
         yield c
 
 

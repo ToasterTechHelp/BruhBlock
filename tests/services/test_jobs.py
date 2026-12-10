@@ -62,3 +62,25 @@ def test_scan_refuses_an_account_the_cache_does_not_belong_to(db, monkeypatch):
     runner.run_now(repo.create_job(db, scan_jobs.INBOX), scan_jobs.INBOX)
     assert repo.latest_jobs(db)[scan_jobs.INBOX].state == "done"
     assert repo.get_meta(db, "account_email") == "me@example.com"
+
+
+def test_action_jobs_do_not_wait_behind_a_running_scan(db):
+    import threading
+
+    from bruhblock.services import action_jobs
+    from bruhblock.web.app import create_app
+
+    app = create_app(check_account=False)
+    assert set(app.state.scans._jobs) == set(scan_jobs.JOBS)
+    assert set(app.state.actions._jobs) == set(action_jobs.JOBS)
+
+    release, finished = threading.Event(), threading.Event()
+    scans = JobRunner({"scan": lambda conn, job_id: release.wait(5) and "scanned"})
+    actions = JobRunner({"find": lambda conn, job_id: finished.set() or "found"})
+    scans.start("scan")
+    try:
+        actions.start("find")
+        assert finished.wait(5), "the action job waited for the scan"
+        assert scans.active()
+    finally:
+        release.set()
