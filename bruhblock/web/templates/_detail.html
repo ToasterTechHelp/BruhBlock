@@ -2,7 +2,7 @@
      hx-target="closest td">
 {% if not c %}
   <p>Nothing left to review for {{ domain }} (everything from it is kept).
-  <button class="outline small" onclick="this.closest('td').innerHTML=''">Close</button></p>
+  <button class="outline small" onclick="closeDetail(this.closest('td'))">Close</button></p>
 {% else %}
   <div class="detail-actions">
     <button class="small" hx-post="/keep" hx-vals='{{ {"level": "domain", "value": c.domain}|tojson }}'
@@ -19,7 +19,7 @@
       {% endfor %}
     {% endif %}
     <span class="msg"></span>
-    <button class="outline secondary small close" onclick="this.closest('td').innerHTML=''">Close</button>
+    <button class="outline secondary small close" onclick="closeDetail(this.closest('td'))">Close</button>
   </div>
 
   <h6>Subscriptions <small>(sender + your address + mailing list). Tick the ones to unsubscribe from in Phase 2.</small></h6>

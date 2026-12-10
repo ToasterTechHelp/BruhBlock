@@ -28,8 +28,8 @@
   <tbody>
   {% for c in rows %}
     <tr>
-      <td><button class="outline small expand" title="Details" hx-get="/company/{{ c.domain|urlencode }}"
-            hx-target="#d-{{ loop.index }}">▸</button></td>
+      <td><button class="outline small expand" title="Show or hide details" data-target="d-{{ loop.index }}"
+            onclick='toggleDetail(this, {{ ("/company/" ~ (c.domain|urlencode))|tojson }})'>▸</button></td>
       <td><strong>{{ c.name or c.domain }}</strong><br><small>{{ c.domain }}</small>
         {% if c.domain in data.hidden %}<br><small>hidden until {{ data.hidden[c.domain] }}</small>{% endif %}</td>
       <td>{{ c.count|num }}</td>

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,6 +7,20 @@
   <link rel="stylesheet" href="/static/pico.min.css">
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/htmx.min.js"></script>
+  <script>
+    // Expand/fold a company's details under its row.
+    function toggleDetail(button, url) {
+      const cell = document.getElementById(button.dataset.target);
+      if (cell.innerHTML.trim()) { closeDetail(cell); return; }
+      button.textContent = "▾";
+      htmx.ajax("GET", url, {target: cell});
+    }
+    function closeDetail(cell) {
+      cell.innerHTML = "";
+      const button = cell.closest("tr").previousElementSibling.querySelector(".expand");
+      if (button) button.textContent = "▸";
+    }
+  </script>
 </head>
 <body hx-headers='{{ {"X-CSRF-Token": csrf_token}|tojson }}'>
   <header class="container-fluid">
