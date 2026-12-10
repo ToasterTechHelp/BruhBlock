@@ -6,9 +6,8 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 
 from bruhblock.db import repo
-from bruhblock.services import scan_jobs
-from bruhblock.services.account import CHECKING, SIGNING_IN
-from bruhblock.web.routes.deps import db
+from bruhblock.services import review, scan_jobs
+from bruhblock.web.routes.deps import db, render
 
 router = APIRouter()
 
@@ -16,10 +15,10 @@ router = APIRouter()
 def status_context(request: Request, conn) -> dict:
     account = request.app.state.account.state
     runner = request.app.state.runner
-    active = runner.active() or account.status in (CHECKING, SIGNING_IN)
+    active = runner.active() or account.busy
     return dict(
         account=account,
-        account_email=repo.get_meta(conn, "account_email", ""),
+        account_email=review.account_email(conn),
         jobs=repo.latest_jobs(conn),
         job_labels=scan_jobs.LABELS,
         active=active,
@@ -29,7 +28,7 @@ def status_context(request: Request, conn) -> dict:
 
 def _status(request: Request, conn, was_active: bool = False) -> HTMLResponse:
     context = status_context(request, conn)
-    response = request.app.state.templates.TemplateResponse(request, "_status.html", context)
+    response = render(request, "_status.html", **context)
     if was_active and not context["active"]:
         response.headers["HX-Trigger"] = "review-changed"  # a scan just finished: refresh table
     return response
@@ -50,4 +49,10 @@ def start_scan(request: Request, kind: str, conn=Depends(db)):
 @router.post("/connect", response_class=HTMLResponse)
 def connect(request: Request, conn=Depends(db)):
     request.app.state.account.start_sign_in()
+    return _status(request, conn)
+
+
+@router.post("/check-login", response_class=HTMLResponse)
+def check_login(request: Request, conn=Depends(db)):
+    request.app.state.account.check_in_background()
     return _status(request, conn)

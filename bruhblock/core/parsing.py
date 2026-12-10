@@ -94,7 +94,7 @@ def parse_message(msg: dict) -> MessageRecord:
     )
 
 
-SENT_RECIPIENT_HEADERS = ("to", "cc", "bcc")
+SENT_RECIPIENT_HEADERS = {h.lower() for h in config.SENT_HEADERS}
 
 
 def sent_recipients(msg: dict) -> tuple[str, ...]:

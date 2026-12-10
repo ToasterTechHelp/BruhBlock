@@ -38,3 +38,14 @@ def test_suggest_finds_catch_all_domain():
     lists += [[ME, "list@lists.example.org"]] * 50  # one name only: a mailing list
     lists += [[ME] + [f"p{i}@school.example.edu" for i in range(10)]]  # group email: ignored
     assert suggest_own_domains(lists, ME) == ["example.net"]
+
+
+def test_owner_problem():
+    from bruhblock.core.addresses import owner_problem
+
+    cache = [[ME, "shop@example.net"], [ME], [ME, "x@example.net"]]
+    assert owner_problem(ME, None, cache) is None  # first connect, cache addressed to it
+    assert owner_problem("other@gmail.com", None, cache)  # cache isn't theirs
+    assert owner_problem("other@gmail.com", None, []) is None  # empty cache: anyone
+    assert owner_problem(ME, ME, cache) is None
+    assert owner_problem("other@gmail.com", ME, [])  # a stored account always wins

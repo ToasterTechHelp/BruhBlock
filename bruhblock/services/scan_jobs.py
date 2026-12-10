@@ -8,7 +8,7 @@ from bruhblock.db import repo
 from bruhblock.gmail import auth
 from bruhblock.gmail.client import GmailAccessError, GmailClient
 from bruhblock.services import scanner
-from bruhblock.services.review import ACCOUNT_KEY
+from bruhblock.services.account import adopt_account
 
 INBOX = "inbox_scan"
 SENT = "sent_scan"
@@ -20,14 +20,15 @@ class WrongAccount(Exception):
 
 
 def _callbacks(conn: sqlite3.Connection, job_id: int):
-    stage = {"text": ""}
+    stage = ""
 
     def on_stage(text: str) -> None:
-        stage["text"] = text
+        nonlocal stage
+        stage = text
         repo.update_job(conn, job_id, detail=text, done=0, total=0)
 
     def on_progress(p: scanner.Progress) -> None:
-        detail = stage["text"]
+        detail = stage
         if p.rate_limited_batches:
             detail += f" (Gmail asked to slow down {p.rate_limited_batches}x; now {p.pace:.1f}s between batches)"
         repo.update_job(conn, job_id, done=p.done, total=p.total, detail=detail)
@@ -37,17 +38,16 @@ def _callbacks(conn: sqlite3.Connection, job_id: int):
 
 def _client(conn: sqlite3.Connection) -> GmailClient:
     client = GmailClient(auth.build_service())  # never opens a browser; raises SignInNeeded
-    email = client.account_email().lower()
-    stored = repo.get_meta(conn, ACCOUNT_KEY)
-    if stored and stored != email:
-        raise WrongAccount(f"Signed in as {email}, but the cached mail belongs to {stored}.")
-    if not stored:
-        repo.set_meta(conn, ACCOUNT_KEY, email)
+    problem = adopt_account(conn, client.account_email().lower())
+    if problem:
+        raise WrongAccount(problem)
     return client
 
 
 def _summary(result: scanner.ScanResult, noun: str) -> str:
     text = f"Listed {result.listed:,} {noun}, fetched {result.fetched:,} new."
+    if result.pruned:
+        text += f" Dropped {result.pruned:,} no longer in Gmail."
     if result.gave_up:
         text += f" Gave up on {result.gave_up:,} for now (retried next scan)."
     return text
@@ -68,5 +68,10 @@ def sent_scan(conn: sqlite3.Connection, job_id: int) -> str:
 JOBS = {INBOX: inbox_scan, SENT: sent_scan}
 
 
-def needs_sign_in(exc: Exception) -> bool:
-    return isinstance(exc, (auth.SignInNeeded, GmailAccessError, WrongAccount))
+def describe_error(exc: Exception) -> tuple[bool, str]:
+    """(needs sign-in, message to show) for a failed scan job."""
+    if isinstance(exc, WrongAccount):
+        return True, str(exc)
+    if isinstance(exc, (auth.SignInNeeded, GmailAccessError)):
+        return True, "Gmail login expired or was revoked. Click Connect Gmail, then scan again."
+    return False, f"{type(exc).__name__}: {exc}"

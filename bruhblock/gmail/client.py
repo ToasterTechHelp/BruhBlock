@@ -65,6 +65,16 @@ class GmailClient:
     def __init__(self, service):
         self._service = service
 
+    @staticmethod
+    def _execute(request) -> dict:
+        """Run one request (retrying 429/5xx with backoff); fatal errors become GmailAccessError."""
+        try:
+            return request.execute(num_retries=5)
+        except Exception as exc:
+            if classify_error(exc) == "fatal":
+                raise GmailAccessError(str(exc)) from exc
+            raise
+
     def list_message_ids(self, query: str) -> list[str]:
         ids: list[str] = []
         page_token = None
@@ -72,12 +82,7 @@ class GmailClient:
             request = self._service.users().messages().list(
                 userId="me", q=query, maxResults=500, pageToken=page_token
             )
-            try:
-                resp = request.execute(num_retries=5)  # retries 429/5xx with backoff
-            except Exception as exc:
-                if classify_error(exc) == "fatal":
-                    raise GmailAccessError(str(exc)) from exc
-                raise
+            resp = self._execute(request)
             ids.extend(m["id"] for m in resp.get("messages", []))
             page_token = resp.get("nextPageToken")
             if not page_token:
@@ -85,12 +90,7 @@ class GmailClient:
 
     def account_email(self) -> str:
         """The signed-in Gmail address."""
-        try:
-            return self._service.users().getProfile(userId="me").execute(num_retries=5)["emailAddress"]
-        except Exception as exc:
-            if classify_error(exc) == "fatal":
-                raise GmailAccessError(str(exc)) from exc
-            raise
+        return self._execute(self._service.users().getProfile(userId="me"))["emailAddress"]
 
     def get_metadata(self, ids: list[str], headers: list[str] | None = None) -> BatchResult:
         """Fetch header metadata for up to ~50 messages in one batch request."""

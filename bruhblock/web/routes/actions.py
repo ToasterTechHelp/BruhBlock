@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse
 from bruhblock.core.grouping import SubscriptionKey
 from bruhblock.db import repo
 from bruhblock.services import keep, review
-from bruhblock.web.routes.deps import db
+from bruhblock.web.routes.deps import db, render
 
 router = APIRouter()
 
@@ -61,10 +61,8 @@ def mark(request: Request, company: str = Form(...), sender: str = Form(...),
          alias: str = Form(""), list_id: str = Form(""), marked: int = Form(0), conn=Depends(db)):
     key = SubscriptionKey(sender, alias, list_id)
     ok = review.mark(conn, company, key, bool(marked))
-    return request.app.state.templates.TemplateResponse(
-        request,
-        "_mark.html",
-        dict(company=company, key=key, checked=bool(marked) and ok, refused=not ok),
+    return render(
+        request, "_mark.html", company=company, key=key, checked=bool(marked) and ok, refused=not ok
     )
 
 

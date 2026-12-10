@@ -35,7 +35,8 @@ def load_saved_login(token_path: Path, scopes: list[str]) -> Credentials | None:
 
 
 def get_credentials(
-    scopes: list[str] | None = None, *, interactive: bool = False, force: bool = False
+    scopes: list[str] | None = None, *, interactive: bool = False, force: bool = False,
+    save: bool = True,
 ) -> Credentials:
     """Load the saved login and refresh it if needed.
 
@@ -43,6 +44,8 @@ def get_credentials(
     SignInNeeded instead, so a background job can't pop up a sign-in page.
     With interactive=True it runs the browser sign-in when needed; force=True
     (with interactive) ignores the saved login and always signs in afresh.
+    save=False returns the login without writing token.json, so the caller can
+    check which account it is before replacing a saved login.
     """
     scopes = scopes or config.SCOPES
     if not config.CREDENTIALS_FILE.exists():
@@ -67,16 +70,20 @@ def get_credentials(
         flow = InstalledAppFlow.from_client_secrets_file(str(config.CREDENTIALS_FILE), scopes)
         creds = flow.run_local_server(port=0, timeout_seconds=config.SIGN_IN_TIMEOUT_SECONDS)
 
-    config.TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-    config.TOKEN_FILE.write_text(creds.to_json())
+    if save:
+        save_login(creds)
     return creds
 
 
-def forget_login() -> None:
-    """Delete the saved login (e.g. it belongs to a different account than the cached data)."""
-    config.TOKEN_FILE.unlink(missing_ok=True)
+def save_login(creds: Credentials) -> None:
+    config.TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    config.TOKEN_FILE.write_text(creds.to_json())
 
 
-def build_service(scopes: list[str] | None = None, *, interactive: bool = False, force: bool = False):
-    creds = get_credentials(scopes, interactive=interactive, force=force)
+def service_for(creds: Credentials):
     return build("gmail", "v1", credentials=creds, cache_discovery=False)
+
+
+def build_service(scopes: list[str] | None = None):
+    """A Gmail service from the saved login. Never opens a browser (raises SignInNeeded)."""
+    return service_for(get_credentials(scopes))

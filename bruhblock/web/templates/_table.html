@@ -9,8 +9,8 @@
        hx-vals='{{ {"sort": key, "dir": next_dir}|tojson }}'>{{ label }}{% if sort == key %} {{ "▼" if dir == "desc" else "▲" }}{% endif %}</a>
   </th>
 {%- endmacro %}
-<p><small>{{ rows|length }} companies shown · {{ "{:,}".format(data.total_messages) }} emails cached
-  · {{ "{:,}".format(data.kept_messages) }} kept emails hidden</small></p>
+<p><small>{{ rows|length }} companies shown · {{ data.total_messages|num }} emails cached
+  · {{ data.kept_messages|num }} kept emails hidden</small></p>
 <div class="overflow-auto">
 <table class="striped companies">
   <thead><tr>
@@ -32,7 +32,7 @@
             hx-target="#d-{{ loop.index }}">▸</button></td>
       <td><strong>{{ c.name or c.domain }}</strong><br><small>{{ c.domain }}</small>
         {% if c.domain in data.hidden %}<br><small>hidden until {{ data.hidden[c.domain] }}</small>{% endif %}</td>
-      <td>{{ "{:,}".format(c.count) }}</td>
+      <td>{{ c.count|num }}</td>
       <td>{{ "%.1f"|format(c.per_week) }}</td>
       <td>{{ "%.0f"|format(c.pct_unread) }}%</td>
       <td>{{ c.last_seen|day }}</td>

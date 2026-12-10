@@ -25,6 +25,11 @@ def setup(db):
     review.set_own_domains(db, "example.net")
 
 
+def other_mail(db, n=10):
+    """Mail to other aliases, so a@example.net isn't on most messages (like real mail)."""
+    save(db, *(shop(f"o{i}", f"x@other{i}.com", to=f"me@example.com, o{i}@example.net") for i in range(n)))
+
+
 def test_keep_rule_is_normalized_saved_and_mirrored(db):
     keep.add_rule(db, "domain", " News.Shop.COM ", "my shop")
     assert [(r.level, r.value, r.note) for r in repo.keep_rules(db)] == [("domain", "shop.com", "my shop")]
@@ -73,6 +78,7 @@ def test_mark_records_choice_for_reviewable_one_click_subscription(db):
 def test_mark_refused_for_kept_or_non_one_click_or_unknown(db):
     setup(db)
     save(db, shop(1), shop(2, "nope@other.com", one_click=False))
+    other_mail(db)
     keep.add_rule(db, "alias", "a@example.net")
     kept = SubscriptionKey("deals@shop.com", "a@example.net", "")
     assert not review.mark(db, "shop.com", kept, True)
@@ -114,6 +120,7 @@ def test_mark_all_ticks_only_one_click_subscriptions_and_clears_all(db):
 def test_keep_rule_clears_unsubscribe_choices_it_covers(db):
     setup(db)
     save(db, shop(1), shop(2, "x@other.com"))
+    other_mail(db)
     review.mark(db, "shop.com", SubscriptionKey("deals@shop.com", "a@example.net", ""), True)
     review.mark(db, "other.com", SubscriptionKey("x@other.com", "a@example.net", ""), True)
     keep.add_rule(db, "domain", "shop.com")
@@ -137,3 +144,40 @@ def test_decide_later_service(db):
     assert review.decide_later(db, "shop.com", "1 week", today=date(2026, 1, 1)) == "2026-01-08"
     with pytest.raises(ValueError):
         review.decide_later(db, "shop.com", "forever")
+
+
+def test_gmail_address_refused_even_before_account_is_known(db):
+    import pytest
+
+    save(db, shop(1), shop(2, "x@other.com"))  # no account_email stored yet
+    with pytest.raises(ValueError):
+        keep.add_rule(db, "alias", "me@example.com")
+
+
+def test_keep_clears_marks_when_a_message_has_several_aliases(db):
+    setup(db)
+    other_mail(db)
+    save(db, shop(1, to="me@example.com, a@example.net, z@example.net"))
+    key = SubscriptionKey("deals@shop.com", "a@example.net", "")  # alias = first alphabetically
+    assert review.mark(db, "shop.com", key, True)
+    keep.add_rule(db, "alias", "z@example.net")  # keeps the message via its other alias
+    assert repo.marked_subscriptions(db) == set()
+
+
+def test_loading_one_company_matches_the_full_load(db):
+    setup(db)
+    other_mail(db)
+    save(db, shop(1, to="me@example.com, one@example.net"), shop(2, "news@shop.com"))
+    keep.add_rule(db, "sender", "news@shop.com")
+    full = review.company(review.load(db), "shop.com")
+    _, single = review.load_company(db, "shop.com")
+    assert single == full
+    assert review.load_company(db, "nothing.com")[1] is None
+
+
+def test_changing_your_domains_clears_ticks_whose_alias_changed(db):
+    setup(db)
+    save(db, shop(1, to="me@example.com, one@example.net"))
+    assert review.mark_all(db, "shop.com", True) == 1
+    review.set_own_domains(db, "example.org")  # one@example.net is no longer your alias
+    assert repo.marked_subscriptions(db) == set()

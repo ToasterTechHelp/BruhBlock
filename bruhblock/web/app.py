@@ -26,6 +26,7 @@ def _when(ms: int | None) -> str:
 def make_templates(csrf_token: str) -> Jinja2Templates:
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["day"] = _when
+    templates.env.filters["num"] = "{:,}".format
     templates.env.globals["csrf_token"] = csrf_token
     return templates
 
@@ -34,13 +35,10 @@ def create_app(*, check_account: bool = True) -> FastAPI:
     account = Account()
 
     def on_job_error(kind: str, exc: Exception) -> str:
-        if isinstance(exc, scan_jobs.WrongAccount):
-            account.needs_sign_in(str(exc))
-            return f"{exc} Click Connect Gmail and sign in with the right account."
-        if scan_jobs.needs_sign_in(exc):
-            account.needs_sign_in("Your Gmail login expired or was revoked.")
-            return "Gmail login expired or was revoked. Click Connect Gmail, then scan again."
-        return f"{type(exc).__name__}: {exc}"
+        sign_in, message = scan_jobs.describe_error(exc)
+        if sign_in:
+            account.needs_sign_in(message)
+        return message
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

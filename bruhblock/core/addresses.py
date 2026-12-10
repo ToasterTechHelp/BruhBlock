@@ -59,3 +59,34 @@ def suggest_own_domains(recipient_lists: Iterable[Iterable[str]], account: str) 
                 names[domain].add(local)
     found = [d for d, n in names.items() if len(n) >= SUGGEST_MIN_NAMES]
     return sorted(found, key=lambda d: (-len(names[d]), d))
+
+
+OWNER_SHARE = 0.5  # your Gmail address is on (nearly) every message via Delivered-To
+
+
+def share_listing(address: str, recipient_lists: list[list[str]]) -> float:
+    """Share of messages whose recipients include `address`."""
+    if not recipient_lists:
+        return 0.0
+    return sum(1 for r in recipient_lists if address in r) / len(recipient_lists)
+
+
+def on_most_messages(address: str, recipient_lists: list[list[str]]) -> bool:
+    """True for your Gmail address: it's on (nearly) every message via Delivered-To."""
+    return share_listing(address, recipient_lists) >= OWNER_SHARE
+
+
+def owner_problem(email: str, stored: str | None, recipient_lists: list[list[str]]) -> str | None:
+    """Why `email` must not be adopted as the account owning this cache, or None if it may.
+
+    Once an account is stored, only it is accepted (recipient_lists is then unused).
+    Before that (a cache from an older version), the address has to appear on most
+    cached messages.
+    """
+    if stored:
+        if email != stored:
+            return f"You signed in as {email}, but BruhBlock's data belongs to {stored}."
+        return None
+    if recipient_lists and not on_most_messages(email, recipient_lists):
+        return f"You signed in as {email}, but most cached mail wasn't sent to that address."
+    return None

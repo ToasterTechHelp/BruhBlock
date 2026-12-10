@@ -39,7 +39,26 @@ def test_scan_jobs_never_open_a_browser(db, monkeypatch):
         raise auth.SignInNeeded("no login")
 
     monkeypatch.setattr(auth, "build_service", fake_build_service)
-    runner = JobRunner(scan_jobs.JOBS, on_error=lambda k, e: str(scan_jobs.needs_sign_in(e)))
+    runner = JobRunner(scan_jobs.JOBS, on_error=lambda k, e: str(scan_jobs.describe_error(e)[0]))
     runner.run_now(repo.create_job(db, scan_jobs.INBOX), scan_jobs.INBOX)
     assert seen == {"interactive": False}
     assert repo.latest_jobs(db)[scan_jobs.INBOX].error == "True"
+
+
+def test_scan_refuses_an_account_the_cache_does_not_belong_to(db, monkeypatch):
+    from bruhblock.core.parsing import parse_message
+    from tests.fakes.factories import fake_message
+    from tests.fakes.fake_gmail import FakeGmailClient
+
+    repo.save_messages(db, [parse_message(fake_message(i, to="me@example.com")) for i in range(3)])
+    monkeypatch.setattr(auth, "build_service", lambda *a, **k: object())
+    monkeypatch.setattr(scan_jobs, "GmailClient", lambda service: FakeGmailClient(account="other@example.com"))
+    runner = JobRunner(scan_jobs.JOBS, on_error=lambda k, e: type(e).__name__)
+    runner.run_now(repo.create_job(db, scan_jobs.INBOX), scan_jobs.INBOX)
+    assert repo.latest_jobs(db)[scan_jobs.INBOX].error == "WrongAccount"
+    assert repo.get_meta(db, "account_email") is None
+
+    monkeypatch.setattr(scan_jobs, "GmailClient", lambda service: FakeGmailClient(account="me@example.com"))
+    runner.run_now(repo.create_job(db, scan_jobs.INBOX), scan_jobs.INBOX)
+    assert repo.latest_jobs(db)[scan_jobs.INBOX].state == "done"
+    assert repo.get_meta(db, "account_email") == "me@example.com"

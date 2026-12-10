@@ -174,3 +174,39 @@ def test_full_listing_repeats_after_full_listing_days(db):
     # An incremental run must not reset the clock for the next full listing.
     later = t0 + config.FULL_LISTING_DAYS * 86400
     assert not scanner.catch_up(client, db, days=30, now=later, **no_sleep).incremental
+
+
+def labels_of(db):
+    return {i: set(filter(None, l.split(","))) for i, l in db.execute("SELECT id, labels FROM messages")}
+
+
+def test_each_scan_refreshes_read_state(db):
+    msgs = {i: fake_message(i, labels=("INBOX", "UNREAD")) for i in ids(3)}
+    scanner.catch_up(FakeGmailClient(msgs), db, days=30, **no_sleep)
+    assert all("UNREAD" in l for l in labels_of(db).values())
+
+    client = FakeGmailClient(msgs, read_ids={"0", "1"})  # user read two of them since
+    scanner.catch_up(client, db, days=30, **no_sleep)
+    labels = labels_of(db)
+    assert "UNREAD" not in labels["0"] and "UNREAD" not in labels["1"] and "UNREAD" in labels["2"]
+    assert "INBOX" in labels["0"]  # other labels untouched
+    assert client.queries[-1].endswith(" is:read") and "newer_than:30d" in client.queries[-1]
+
+
+def test_full_listing_drops_cached_mail_no_longer_in_gmail(db):
+    msgs = {i: fake_message(i) for i in ids(3)}
+    scanner.catch_up(FakeGmailClient(msgs), db, days=30, **no_sleep)
+    del msgs["1"]  # trashed in Gmail since
+    old = fake_message("old", hours_ago=24 * 400)  # outside the window: never dropped
+    repo.save_messages(db, [parse_message(old)])
+    result = scanner.catch_up(FakeGmailClient(msgs), db, days=60, **no_sleep)  # new window: full listing
+    assert result.pruned == 1
+    assert repo.current_message_ids(db) == {"0", "2", "old"}
+
+
+def test_incremental_listing_never_drops_mail(db):
+    msgs = {i: fake_message(i) for i in ids(3)}
+    scanner.catch_up(FakeGmailClient(msgs), db, days=30, **no_sleep)
+    result = scanner.catch_up(FakeGmailClient({"0": msgs["0"]}), db, days=30, **no_sleep)
+    assert result.incremental and result.pruned == 0
+    assert repo.count_messages(db) == 3

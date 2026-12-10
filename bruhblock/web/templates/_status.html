@@ -13,10 +13,12 @@
         <span class="warn">Not connected</span>
       {% endif %}
       {% if account.message %}<br><small>{{ account.message }}</small>{% endif %}
-      {% if account.status not in ("checking", "signing_in") %}
+      {% if not account.busy %}
       <br><button class="{% if account.status == 'signed_in' %}outline secondary{% endif %} small"
         hx-post="/connect" hx-target="#status" hx-swap="outerHTML">
         {% if account.status == "signed_in" %}Sign in again{% else %}Connect Gmail{% endif %}</button>
+      {% if account.status == "problem" %}<button class="outline small" hx-post="/check-login"
+        hx-target="#status" hx-swap="outerHTML" title="Retry the saved login, e.g. after being offline">Check again</button>{% endif %}
       {% endif %}
     </div>
     {% for kind, label in job_labels.items() %}
@@ -27,12 +29,12 @@
         <span aria-busy="true">{{ "Waiting" if job.state == "queued" else "Running" }}</span><br>
         <small>{{ job.detail }}</small>
         {% if job.total %}<progress value="{{ job.done }}" max="{{ job.total }}"></progress>
-        <small>{{ "{:,}".format(job.done) }} / {{ "{:,}".format(job.total) }}</small>{% endif %}
+        <small>{{ job.done|num }} / {{ job.total|num }}</small>{% endif %}
       {% else %}
         {% if job %}
           {% if job.state == "done" %}<small>Last run {{ (job.finished_at * 1000)|day }}: {{ job.detail }}</small>
           {% elif job.state == "failed" %}<small class="warn">Failed: {{ job.error }}</small>
-          {% elif job.state == "interrupted" %}<small class="warn">Interrupted by a restart ({{ "{:,}".format(job.done) }} / {{ "{:,}".format(job.total) }} done).</small>
+          {% elif job.state == "interrupted" %}<small class="warn">Interrupted by a restart ({{ job.done|num }} / {{ job.total|num }} done).</small>
           {% endif %}
         {% else %}<small>Never run.</small>{% endif %}
         <br><button class="small {% if job and job.state == 'done' %}outline{% endif %}"
@@ -42,6 +44,6 @@
       {% endif %}
     </div>
     {% endfor %}
-    <div><strong>Cached</strong><br><small>{{ "{:,}".format(cached) }} emails</small></div>
+    <div><strong>Cached</strong><br><small>{{ cached|num }} emails</small></div>
   </div>
 </section>

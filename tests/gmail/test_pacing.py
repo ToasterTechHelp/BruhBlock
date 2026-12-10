@@ -8,7 +8,7 @@ from bruhblock.gmail.pacing import AdaptivePacer, budget_interval
 def pacing_settings(monkeypatch):
     for name, value in dict(BATCH_SIZE=25, QUOTA_UNITS_PER_MINUTE=15_000, GET_COST_UNITS=5,
                             QUOTA_TARGET=0.8, PACE_MAX=8, PACE_SPEEDUP=0.5,
-                            PACE_SLOWDOWN=2.0).items():
+                            PACE_SLOWDOWN=2.0, PACE_FLOOR_RAISE=1.2).items():
         monkeypatch.setattr(config, name, value)
 
 
@@ -27,14 +27,22 @@ def test_slows_down_when_rate_limited_and_recovers_when_clean():
     p = AdaptivePacer()
     assert p.record(rate_limited=True) == pytest.approx(1.25)
     assert p.record(rate_limited=True) == pytest.approx(2.5)
-    assert p.record(rate_limited=False) == pytest.approx(1.25)
+    assert p.record(rate_limited=False) == pytest.approx(1.5)  # floor: 1.25 refused x 1.2
+
+
+def test_recovery_stops_short_of_the_pace_that_was_refused():
+    p = AdaptivePacer()
+    p.record(rate_limited=True)  # refused at 0.625 s
+    for _ in range(20):
+        p.record(rate_limited=False)
+    assert p.interval == pytest.approx(0.625 * 1.2)
 
 
 def test_never_faster_than_budget_or_slower_than_max():
     p = AdaptivePacer()
-    for _ in range(10):
-        p.record(rate_limited=True)
-    assert p.interval == 8
     for _ in range(20):
         p.record(rate_limited=False)
     assert p.interval == pytest.approx(0.625)
+    for _ in range(10):
+        p.record(rate_limited=True)
+    assert p.interval == 8

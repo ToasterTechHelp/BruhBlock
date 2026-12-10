@@ -10,19 +10,16 @@ from bruhblock.core.review import VIEWS
 from bruhblock.db import repo
 from bruhblock.services import review
 from bruhblock.web.routes.deps import db
+from bruhblock.web.routes.deps import render as _render
 from bruhblock.web.routes.status import status_context
 
 router = APIRouter()
 
 
-def _render(request: Request, name: str, **context) -> HTMLResponse:
-    return request.app.state.templates.TemplateResponse(request, name, context)
-
-
 def table_context(conn, view: str, q: str, sort: str, dir: str) -> dict:
     data = review.load(conn)
     rows = review.table(data, view if view in VIEWS else "review", q, sort, dir != "asc")
-    counts = {v: len(review.table(data, v, "", "count", True)) for v in VIEWS}
+    counts = review.view_counts(data)
     return dict(
         data=data, rows=rows, view=view, q=q, sort=sort, dir=dir, counts=counts, views=VIEWS
     )
@@ -50,8 +47,7 @@ def table(request: Request, view: str = "review", q: str = "", sort: str = "coun
 
 @router.get("/company/{domain}", response_class=HTMLResponse)
 def company(request: Request, domain: str, conn=Depends(db)):
-    data = review.load(conn)
-    found = review.company(data, domain)
+    data, found = review.load_company(conn, domain)
     return _render(
         request,
         "_detail.html",
@@ -60,7 +56,7 @@ def company(request: Request, domain: str, conn=Depends(db)):
         hidden_until=data.hidden.get(domain),
         marked=data.marked,
         presets=LATER_PRESETS,
-        account=repo.get_meta(conn, review.ACCOUNT_KEY, ""),
+        account=review.account_email(conn),
     )
 
 
@@ -73,5 +69,5 @@ def keep_page(request: Request, conn=Depends(db)):
         rules=repo.keep_rules(conn),
         own_domains=domains,
         suggested=review.suggested_domains(conn),
-        account=repo.get_meta(conn, review.ACCOUNT_KEY, ""),
+        account=review.account_email(conn),
     )

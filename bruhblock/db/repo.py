@@ -50,16 +50,53 @@ def count_messages(conn: sqlite3.Connection) -> int:
     return conn.execute("SELECT count(*) FROM messages").fetchone()[0]
 
 
+def refresh_unread(conn: sqlite3.Connection, read_ids: set[str], since_ms: int) -> int:
+    """Set the UNREAD label on cached messages received since `since_ms` from a fresh
+    list of read IDs. Returns how many rows changed."""
+    updates = []
+    for msg_id, labels in conn.execute(
+        "SELECT id, labels FROM messages WHERE internal_date >= ?", (since_ms,)
+    ):
+        current = _split_list(labels)
+        unread = msg_id not in read_ids
+        if ("UNREAD" in current) != unread:
+            wanted = [l for l in current if l != "UNREAD"] + (["UNREAD"] if unread else [])
+            updates.append((",".join(wanted), msg_id))
+    conn.executemany("UPDATE messages SET labels = ? WHERE id = ?", updates)
+    conn.commit()
+    return len(updates)
+
+
+def prune_missing(conn: sqlite3.Connection, listed_ids: set[str], since_ms: int) -> int:
+    """Drop cached messages received since `since_ms` that a full listing no longer
+    returns (deleted, trashed or marked spam since they were cached)."""
+    gone = [
+        (r[0],)
+        for r in conn.execute("SELECT id FROM messages WHERE internal_date >= ?", (since_ms,))
+        if r[0] not in listed_ids
+    ]
+    conn.executemany("DELETE FROM messages WHERE id = ?", gone)
+    conn.commit()
+    return len(gone)
+
+
 def newest_message_date(conn: sqlite3.Connection) -> int | None:
     """ms since epoch of the newest cached message, or None if there are none."""
     return conn.execute("SELECT max(internal_date) FROM messages").fetchone()[0]
 
 
-def review_messages(conn: sqlite3.Connection) -> list[ReviewMessage]:
-    rows = conn.execute(
+def _split_list(text: str | None) -> tuple[str, ...]:
+    """Reverse of the comma-joining in _message_row."""
+    return tuple(filter(None, (text or "").split(",")))
+
+
+def review_messages(conn: sqlite3.Connection, domain: str | None = None) -> list[ReviewMessage]:
+    """Messages for the review page: all of them, or one company's (registrable domain)."""
+    sql = (
         "SELECT id, internal_date, from_name, from_addr, from_domain, recipients, labels, "
         "one_click, list_unsub, list_id, subject FROM messages WHERE from_addr != ''"
     )
+    rows = conn.execute(sql + " AND from_domain = ?", (domain,)) if domain else conn.execute(sql)
     return [
         ReviewMessage(
             id=r[0],
@@ -67,8 +104,8 @@ def review_messages(conn: sqlite3.Connection) -> list[ReviewMessage]:
             from_name=r[2] or "",
             from_addr=r[3] or "",
             from_domain=r[4] or "",
-            recipients=tuple(filter(None, (r[5] or "").split(","))),
-            labels=tuple(filter(None, (r[6] or "").split(","))),
+            recipients=_split_list(r[5]),
+            labels=_split_list(r[6]),
             one_click=bool(r[7]),
             has_unsub=bool(r[8]),
             list_id=r[9] or "",
@@ -79,7 +116,7 @@ def review_messages(conn: sqlite3.Connection) -> list[ReviewMessage]:
 
 
 def recipient_lists(conn: sqlite3.Connection) -> list[list[str]]:
-    return [(r[0] or "").split(",") for r in conn.execute("SELECT recipients FROM messages")]
+    return [list(_split_list(r[0])) for r in conn.execute("SELECT recipients FROM messages")]
 
 
 # ---------------------------------------------------------------- meta
@@ -150,6 +187,14 @@ def clear_decision(conn: sqlite3.Connection, company: str) -> None:
 # ---------------------------------------------------------------- subscriptions
 
 
+def unmark(conn: sqlite3.Connection, keys: Iterable[SubscriptionKey]) -> None:
+    conn.executemany(
+        "UPDATE subscriptions SET marked = 0, updated_at = ? WHERE sender = ? AND alias = ? AND list_id = ?",
+        [(int(time.time()), k.sender, k.alias, k.list_id) for k in keys],
+    )
+    conn.commit()
+
+
 def marked_subscriptions(conn: sqlite3.Connection) -> set[SubscriptionKey]:
     return {
         SubscriptionKey(*r)
@@ -157,21 +202,15 @@ def marked_subscriptions(conn: sqlite3.Connection) -> set[SubscriptionKey]:
     }
 
 
-def marked_subscriptions_by_company(conn: sqlite3.Connection) -> list[tuple[str, SubscriptionKey]]:
-    return [
-        (r[0], SubscriptionKey(r[1], r[2], r[3]))
-        for r in conn.execute(
-            "SELECT company, sender, alias, list_id FROM subscriptions WHERE marked = 1"
-        )
-    ]
-
-
-def set_marked(conn: sqlite3.Connection, company: str, key: SubscriptionKey, marked: bool) -> None:
-    conn.execute(
+def set_marked(
+    conn: sqlite3.Connection, company: str, keys: Iterable[SubscriptionKey], marked: bool
+) -> None:
+    now = int(time.time())
+    conn.executemany(
         "INSERT INTO subscriptions (company, sender, alias, list_id, marked, updated_at) "
         "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(sender, alias, list_id) DO UPDATE SET "
         "marked = excluded.marked, updated_at = excluded.updated_at",
-        (company, key.sender, key.alias, key.list_id, int(marked), int(time.time())),
+        [(company, k.sender, k.alias, k.list_id, int(marked), now) for k in keys],
     )
     conn.commit()
 

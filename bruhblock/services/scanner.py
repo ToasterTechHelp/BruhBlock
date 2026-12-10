@@ -40,6 +40,7 @@ class ScanResult:
     fetched: int
     gave_up: int
     incremental: bool = False
+    pruned: int = 0  # cached messages no longer in Gmail, dropped
 
 
 ProgressCallback = Callable[[Progress], None]
@@ -71,29 +72,44 @@ def _incremental_since(conn: sqlite3.Connection, key: str, scope: dict, now: flo
     return at if now - at < config.FULL_LISTING_DAYS * 86400 else None
 
 
+@dataclass(frozen=True)
+class ScanKind:
+    key: str  # meta key of the full-listing marker
+    scope: dict  # settings the marker is only valid for
+    query: str
+    headers: list[str] | None
+    listing_new: str  # stage labels
+    listing_full: str
+    fetching: str
+
+
+def _save_received(conn: sqlite3.Connection) -> Callable[[list[dict]], None]:
+    def save(messages: list[dict]) -> None:
+        repo.save_messages(conn, (parse_message(m) for m in messages))
+
+    return save
+
+
 def _scan(
     client: GmailClient,
     conn: sqlite3.Connection,
+    kind: ScanKind,
     *,
-    key: str,
-    scope: dict,
-    base_query: str,
     newest: int | None,
     known: set[str],
     save: Callable[[list[dict]], None],
-    headers: list[str] | None,
-    stage_labels: tuple[str, str, str],  # incremental listing, full listing, fetching
     on_progress: ProgressCallback | None,
     on_stage: StageCallback | None,
     sleep: Callable[[float], None],
     now: float,
-) -> ScanResult:
+) -> tuple[ScanResult, list[str]]:
+    key, scope = kind.key, kind.scope
     since = _incremental_since(conn, key, scope, now) if newest is not None else None
     incremental = since is not None
-    query = base_query + (_after(newest, now) if incremental else "")
+    query = kind.query + (_after(newest, now) if incremental else "")
 
     if on_stage:
-        on_stage(stage_labels[0] if incremental else stage_labels[1])
+        on_stage(kind.listing_new if incremental else kind.listing_full)
     ids = client.list_message_ids(query)
     new_ids = [i for i in ids if i not in known]
 
@@ -102,8 +118,8 @@ def _scan(
     # next time would skip the older mail not fetched yet. Set again only on a clean finish.
     repo.set_meta(conn, key, "")
     if on_stage:
-        on_stage(stage_labels[2])
-    progress = _fetch(client, new_ids, save, headers=headers, on_progress=on_progress, sleep=sleep)
+        on_stage(kind.fetching)
+    progress = _fetch(client, new_ids, save, headers=kind.headers, on_progress=on_progress, sleep=sleep)
 
     # Given-up messages would be skipped by later incremental listings: list fully again.
     if progress.gave_up == 0:
@@ -115,7 +131,12 @@ def _scan(
         fetched=progress.done,
         gave_up=progress.gave_up,
         incremental=incremental,
-    )
+    ), ids
+
+
+def _window_start_ms(days: int, now: float) -> int:
+    """Start of the scan window, a day inside it so Gmail's and our clocks can't disagree."""
+    return int((now - (days - 1) * 86400) * 1000)
 
 
 def catch_up(
@@ -130,23 +151,31 @@ def catch_up(
 ) -> ScanResult:
     if days is None:
         days = config.DEFAULT_SCAN_DAYS
-
-    def save(messages: list[dict]) -> None:
-        repo.save_messages(conn, (parse_message(m) for m in messages))
-
-    return _scan(
-        client, conn,
+    now = time.time() if now is None else now
+    kind = ScanKind(
         key=INBOX_BACKFILL_KEY,
         scope={"days": days, "parse_version": config.PARSE_VERSION},
-        base_query=config.SCAN_QUERY.format(days=days),
+        query=config.SCAN_QUERY.format(days=days),
+        headers=None,
+        listing_new="Listing new mail",
+        listing_full="Listing mail (full listing)",
+        fetching="Fetching headers",
+    )
+    result, ids = _scan(
+        client, conn, kind,
         newest=repo.newest_message_date(conn),
         known=repo.current_message_ids(conn),
-        save=save,
-        headers=None,
-        stage_labels=("Listing new mail", "Listing mail (full listing)", "Fetching headers"),
-        on_progress=on_progress, on_stage=on_stage, sleep=sleep,
-        now=time.time() if now is None else now,
+        save=_save_received(conn),
+        on_progress=on_progress, on_stage=on_stage, sleep=sleep, now=now,
     )
+    since = _window_start_ms(days, now)
+    if not result.incremental:
+        result.pruned = repo.prune_missing(conn, set(ids), since)
+    if on_stage:
+        on_stage("Checking which emails you've read")
+    read = client.list_message_ids(config.READ_QUERY.format(days=days))
+    repo.refresh_unread(conn, set(read), since)
+    return result
 
 
 def scan_sent(
@@ -165,19 +194,24 @@ def scan_sent(
             conn, [(m["id"], int(m.get("internalDate", 0)), sent_recipients(m)) for m in messages]
         )
 
-    return _scan(
-        client, conn,
+    kind = ScanKind(
         key=SENT_BACKFILL_KEY,
         scope={},
-        base_query=config.SENT_QUERY,
+        query=config.SENT_QUERY,
+        headers=config.SENT_HEADERS,
+        listing_new="Listing new sent mail",
+        listing_full="Listing sent mail (full listing)",
+        fetching="Reading recipients",
+    )
+    result, _ = _scan(
+        client, conn, kind,
         newest=repo.newest_sent_date(conn),
         known=repo.sent_message_ids(conn),
         save=save,
-        headers=config.SENT_HEADERS,
-        stage_labels=("Listing new sent mail", "Listing sent mail (full listing)", "Reading recipients"),
         on_progress=on_progress, on_stage=on_stage, sleep=sleep,
         now=time.time() if now is None else now,
     )
+    return result
 
 
 def fetch_metadata(
@@ -190,11 +224,7 @@ def fetch_metadata(
     clock: Callable[[], float] = time.monotonic,
 ) -> Progress:
     """Fetch and save received-mail headers in paced batches."""
-
-    def save(messages: list[dict]) -> None:
-        repo.save_messages(conn, (parse_message(m) for m in messages))
-
-    return _fetch(client, ids, save, on_progress=on_progress, sleep=sleep, clock=clock)
+    return _fetch(client, ids, _save_received(conn), on_progress=on_progress, sleep=sleep, clock=clock)
 
 
 def _fetch(

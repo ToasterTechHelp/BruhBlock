@@ -19,6 +19,7 @@ class FakeGmailClient:
         fatal_on: str | None = None,
         retry_after: float = 0.0,
         account: str = "me@example.com",
+        read_ids: set[str] | None = None,
     ):
         """messages: id -> fake message. fail_counts: id -> times to fail before succeeding.
         rate_limit: whether those failures are rate limits. fatal_on: id whose batch fails fatally."""
@@ -28,6 +29,8 @@ class FakeGmailClient:
         self.fatal_on = fatal_on
         self.retry_after = retry_after
         self.account = account
+        self.read_ids = set(read_ids or ())  # what an "is:read" listing returns
+        self.queries: list[str] = []
         self.batches: list[list[str]] = []
         self.headers_requested: list[list[str] | None] = []
         self.last_query: str | None = None
@@ -37,6 +40,9 @@ class FakeGmailClient:
         return cls({i: fake_message(i) for i in ids}, **kwargs)
 
     def list_message_ids(self, query: str) -> list[str]:
+        self.queries.append(query)
+        if query.endswith(" is:read"):
+            return [i for i in self.messages if i in self.read_ids]
         self.last_query = query
         return list(self.messages)
 

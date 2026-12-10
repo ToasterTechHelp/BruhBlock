@@ -6,35 +6,29 @@ import json
 import sqlite3
 
 from bruhblock import config
-from bruhblock.core.keep import KeepList, normalize
+from bruhblock.core.addresses import on_most_messages
+from bruhblock.core.keep import normalize
 from bruhblock.db import repo
-from bruhblock.services.review import ACCOUNT_KEY
+from bruhblock.services import review
 
 
 def add_rule(conn: sqlite3.Connection, level: str, value: str, note: str = "") -> str:
     """Add (or re-note) a rule. Returns the normalized value; raises ValueError if invalid."""
     value = normalize(level, value)
-    if level == "alias" and value == repo.get_meta(conn, ACCOUNT_KEY):
+    if level == "alias" and _is_main_address(conn, value):
         # Every message lists your Gmail address, so this rule would keep everything.
         raise ValueError("That's your Gmail address: keeping it would keep all your mail. "
                          "Keep a company or sender instead.")
     repo.add_keep_rule(conn, level, value, note.strip())
-    unmark_kept(conn)
+    review.unmark_unreviewable(conn)
     write_mirror(conn)
     return value
 
 
-def unmark_kept(conn: sqlite3.Connection) -> int:
-    """Clear unsubscribe choices that a keep rule now covers (keep always wins)."""
-    keep = KeepList(repo.keep_rules(conn))
-    kept = [
-        (company, key)
-        for company, key in repo.marked_subscriptions_by_company(conn)
-        if keep.is_kept(key.sender, company, [key.alias] if key.alias else [])
-    ]
-    for company, key in kept:
-        repo.set_marked(conn, company, key, False)
-    return len(kept)
+def _is_main_address(conn: sqlite3.Connection, address: str) -> bool:
+    """Your Gmail address: the stored one, or (before you've connected) any address
+    that's on most cached messages."""
+    return address == review.account_email(conn) or on_most_messages(address, repo.recipient_lists(conn))
 
 
 def remove_rule(conn: sqlite3.Connection, rule_id: int) -> None:

@@ -30,6 +30,11 @@ class ReviewData:
     total_messages: int
 
 
+def account_email(conn: sqlite3.Connection) -> str:
+    """Your Gmail address, or '' before you've connected."""
+    return repo.get_meta(conn, ACCOUNT_KEY, "")
+
+
 def own_domains(conn: sqlite3.Connection) -> tuple[str, ...] | None:
     """Your custom domains, or None if they haven't been set yet."""
     value = repo.get_meta(conn, OWN_DOMAINS_KEY)
@@ -39,11 +44,12 @@ def own_domains(conn: sqlite3.Connection) -> tuple[str, ...] | None:
 def set_own_domains(conn: sqlite3.Connection, text: str) -> tuple[str, ...]:
     domains = parse_domains(text)
     repo.set_meta(conn, OWN_DOMAINS_KEY, " ".join(domains))
+    unmark_unreviewable(conn)  # aliases are part of subscription keys, so keys may change
     return domains
 
 
 def suggested_domains(conn: sqlite3.Connection) -> list[str]:
-    return suggest_own_domains(repo.recipient_lists(conn), repo.get_meta(conn, ACCOUNT_KEY, ""))
+    return suggest_own_domains(repo.recipient_lists(conn), account_email(conn))
 
 
 def record_visit(conn: sqlite3.Connection, now: int | None = None) -> None:
@@ -57,13 +63,20 @@ def record_visit(conn: sqlite3.Connection, now: int | None = None) -> None:
         repo.set_meta(conn, LAST_VISIT_KEY, str(now))
 
 
-def load(conn: sqlite3.Connection, today: date | None = None, now_ms: int | None = None) -> ReviewData:
+def load(
+    conn: sqlite3.Connection,
+    today: date | None = None,
+    now_ms: int | None = None,
+    domain: str | None = None,
+) -> ReviewData:
+    """Group cached mail for review. With `domain`, only that company's mail is read
+    (same result for that company: grouping and keep rules work per message)."""
     today = today or date.today()
     previous = repo.get_meta(conn, PREVIOUS_VISIT_KEY)
-    messages = repo.review_messages(conn)
+    messages = repo.review_messages(conn, domain)
     ctx = GroupingContext(
         keep=KeepList(repo.keep_rules(conn)),
-        account=repo.get_meta(conn, ACCOUNT_KEY, ""),
+        account=account_email(conn),
         own_domains=own_domains(conn) or (),
         written_to=repo.written_to_addresses(conn),
         now_ms=now_ms or int(time.time() * 1000),
@@ -82,6 +95,13 @@ def load(conn: sqlite3.Connection, today: date | None = None, now_ms: int | None
     )
 
 
+def view_counts(data: ReviewData) -> dict[str, int]:
+    return {
+        v: len(review_core.select(data.companies, view=v, hidden=data.hidden, marked=data.marked))
+        for v in review_core.VIEWS
+    }
+
+
 def table(data: ReviewData, view: str, query: str, sort: str, descending: bool) -> list[Company]:
     rows = review_core.select(
         data.companies, view=view, query=query, hidden=data.hidden, marked=data.marked
@@ -93,27 +113,31 @@ def company(data: ReviewData, domain: str) -> Company | None:
     return next((c for c in data.companies if c.domain == domain), None)
 
 
+def load_company(conn: sqlite3.Connection, domain: str) -> tuple[ReviewData, Company | None]:
+    data = load(conn, domain=domain)
+    return data, company(data, domain)
+
+
 def mark(conn: sqlite3.Connection, domain: str, key: SubscriptionKey, marked: bool) -> bool:
     """Record an unsubscribe choice. Refused (False) unless the subscription is currently
     shown for review: not kept, and offering one-click unsubscribe."""
     if marked:
-        found = company(load(conn), domain)
+        _, found = load_company(conn, domain)
         sub = next((s for s in found.subscriptions if s.key == key), None) if found else None
         if sub is None or not sub.one_click:
             return False
-    repo.set_marked(conn, domain, key, marked)
+    repo.set_marked(conn, domain, [key], marked)
     return True
 
 
 def mark_all(conn: sqlite3.Connection, domain: str, marked: bool) -> int:
     """Tick (or untick) every subscription of a company that can be marked. Returns how many."""
-    found = company(load(conn), domain)
+    _, found = load_company(conn, domain)
     if found is None:
         return 0
-    subs = [s for s in found.subscriptions if s.one_click or not marked]
-    for s in subs:
-        repo.set_marked(conn, domain, s.key, marked)
-    return len(subs)
+    keys = [s.key for s in found.subscriptions if s.one_click or not marked]
+    repo.set_marked(conn, domain, keys, marked)
+    return len(keys)
 
 
 def decide_later(conn: sqlite3.Connection, domain: str, preset: str, today: date | None = None) -> str:
@@ -123,3 +147,17 @@ def decide_later(conn: sqlite3.Connection, domain: str, preset: str, today: date
     until = later_until(LATER_PRESETS[preset], today or date.today())
     repo.set_later(conn, domain, until)
     return until
+
+
+def unmark_unreviewable(conn: sqlite3.Connection) -> int:
+    """Clear unsubscribe ticks whose subscription no longer has any reviewable mail
+    (now kept, or its key changed). Judged from the actual messages, the same way
+    the review page is built, so keep always wins. Call after anything that can
+    change which mail is reviewable or how it's keyed (keep rules, your domains)."""
+    if not repo.marked_subscriptions(conn):
+        return 0
+    data = load(conn)
+    visible = {s.key for c in data.companies for s in c.subscriptions}
+    stale = data.marked - visible
+    repo.unmark(conn, stale)
+    return len(stale)

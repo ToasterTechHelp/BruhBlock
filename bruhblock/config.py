@@ -36,6 +36,9 @@ PARSE_VERSION = 3
 # Everything you received. Gmail excludes Spam and Trash from searches by default.
 SCAN_QUERY = "newer_than:{days}d -in:sent -in:drafts -in:chats"
 DEFAULT_SCAN_DAYS = 365
+# Labels are saved when a message is first fetched. Each scan re-lists which ones
+# are read (cheap: listing, no fetching) to keep "% unread" current.
+READ_QUERY = SCAN_QUERY + " is:read"
 
 # Sent folder (one-time scan, then incremental): recipient addresses only.
 SENT_QUERY = "in:sent"
@@ -54,6 +57,7 @@ QUOTA_TARGET = 0.8  # aim for 80% of the budget: room for list calls and clock d
 PACE_MAX = 60.0  # seconds between batches, upper bound
 PACE_SPEEDUP = 0.8  # interval multiplier after a clean batch
 PACE_SLOWDOWN = 1.5  # interval multiplier after a rate-limited batch
+PACE_FLOOR_RAISE = 1.2  # after a rate limit, never go faster than 1/1.2 of the refused pace
 RETRY_AFTER_MAX = 60.0  # cap on a Retry-After value from Gmail
 MAX_ATTEMPTS = 10  # per message, before giving up until the next scan
 
