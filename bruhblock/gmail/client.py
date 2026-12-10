@@ -133,3 +133,33 @@ class GmailClient:
                 retry_after=retry_after_seconds(exc) if limited else 0.0,
             )
         return result
+
+    def modify_labels(self, ids: list[str], *, add: tuple[str, ...] = (), remove: tuple[str, ...] = ()) -> list[str]:
+        """Add/remove labels on messages (TRASH moves to or out of Trash; it never deletes).
+        Returns the IDs Gmail no longer has (e.g. emptied from Trash); the rest succeeded.
+
+        One batchModify call for all of `ids` (keep it to at most 1000). If Gmail rejects
+        the call because of a bad or missing ID, each message is done on its own; then
+        only "not found" counts as missing, and any other error is raised.
+        """
+        body = {"addLabelIds": list(add), "removeLabelIds": list(remove)}
+        messages = self._service.users().messages()
+        try:
+            self._execute(messages.batchModify(userId="me", body={"ids": list(ids), **body}))
+            return []
+        except GmailAccessError:
+            raise
+        except Exception as exc:
+            if classify_error(exc) != "missing":
+                raise
+        missing = []
+        for mid in ids:
+            try:
+                self._execute(messages.modify(userId="me", id=mid, body=body))
+            except GmailAccessError:
+                raise
+            except Exception as exc:
+                if not (isinstance(exc, HttpError) and exc.resp.status == 404):
+                    raise
+                missing.append(mid)
+        return missing

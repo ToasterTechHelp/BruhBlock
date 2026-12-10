@@ -1,6 +1,7 @@
 """Review choices: keep, decide later, mark for unsubscribe, your domains.
 
-Nothing here contacts Gmail or any company: Phase 1 only records choices.
+Nothing here contacts Gmail or any company: these only record choices.
+Unsubscribing and trashing start from routes/unsubscribe.py.
 """
 
 from __future__ import annotations
@@ -61,16 +62,18 @@ def mark(request: Request, company: str = Form(...), sender: str = Form(...),
          alias: str = Form(""), list_id: str = Form(""), marked: int = Form(0), conn=Depends(db)):
     key = SubscriptionKey(sender, alias, list_id)
     ok = review.mark(conn, company, key, bool(marked))
-    return render(
+    response = render(
         request, "_mark.html", company=company, key=key, checked=bool(marked) and ok, refused=not ok
     )
+    response.headers["HX-Trigger"] = "marks-changed"
+    return response
 
 
 @router.post("/mark-all")
 def mark_all(company: str = Form(...), marked: int = Form(0), conn=Depends(db)):
     count = review.mark_all(conn, company, bool(marked))
     verb = "Ticked" if marked else "Cleared"
-    return _note(f"{verb} {count}.", headers={"HX-Trigger": "detail-changed"})
+    return _note(f"{verb} {count}.", headers={"HX-Trigger": "detail-changed, marks-changed"})
 
 
 @router.post("/settings/domains")

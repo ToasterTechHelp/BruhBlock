@@ -12,8 +12,8 @@ from fastapi.templating import Jinja2Templates
 
 from bruhblock.db import connection, repo
 from bruhblock.jobs.runner import JobRunner
-from bruhblock.services import review, scan_jobs
-from bruhblock.services.account import Account
+from bruhblock.services import action_jobs, review, scan_jobs
+from bruhblock.services.account import Account, describe_job_error
 from bruhblock.web import security
 
 HERE = Path(__file__).parent
@@ -27,6 +27,7 @@ def make_templates(csrf_token: str) -> Jinja2Templates:
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["day"] = _when
     templates.env.filters["num"] = "{:,}".format
+    templates.env.filters["sday"] = lambda s: _when(s * 1000 if s else None)  # seconds -> date
     templates.env.globals["csrf_token"] = csrf_token
     return templates
 
@@ -35,7 +36,7 @@ def create_app(*, check_account: bool = True) -> FastAPI:
     account = Account()
 
     def on_job_error(kind: str, exc: Exception) -> str:
-        sign_in, message = scan_jobs.describe_error(exc)
+        sign_in, message = describe_job_error(exc)
         if sign_in:
             account.needs_sign_in(message)
         return message
@@ -56,13 +57,14 @@ def create_app(*, check_account: bool = True) -> FastAPI:
     token = security.new_token()
     app.add_middleware(security.LocalOnlyMiddleware, token=token)
     app.state.account = account
-    app.state.runner = JobRunner(scan_jobs.JOBS, on_error=on_job_error)
+    app.state.runner = JobRunner({**scan_jobs.JOBS, **action_jobs.JOBS}, on_error=on_job_error)
     app.state.templates = make_templates(token)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
-    from bruhblock.web.routes import actions, pages, status
+    from bruhblock.web.routes import actions, pages, status, unsubscribe
 
     app.include_router(pages.router)
     app.include_router(actions.router)
     app.include_router(status.router)
+    app.include_router(unsubscribe.router)
     return app

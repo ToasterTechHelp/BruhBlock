@@ -28,6 +28,15 @@ class ReviewData:
     hidden: dict[str, str]  # company -> until date, for active "decide later"s
     marked: set[SubscriptionKey]
     total_messages: int
+    unsub: dict[SubscriptionKey, repo.SubscriptionRow]  # latest unsubscribe result, if any
+    handled: set[SubscriptionKey]  # unsubscribed or covered
+    done: set[str]  # companies with nothing left to unsubscribe (shown on the Done page)
+
+
+def identity(conn: sqlite3.Connection) -> tuple[KeepList, str, tuple[str, ...]]:
+    """(keep list, your Gmail address, your custom domains): what every keep and
+    alias check needs."""
+    return keep_list(conn), account_email(conn), own_domains(conn) or ()
 
 
 def account_email(conn: sqlite3.Connection) -> str:
@@ -74,10 +83,11 @@ def load(
     today = today or date.today()
     previous = repo.get_meta(conn, PREVIOUS_VISIT_KEY)
     messages = repo.review_messages(conn, domain)
+    keep, account, own = identity(conn)
     ctx = GroupingContext(
-        keep=KeepList(repo.keep_rules(conn)),
-        account=account_email(conn),
-        own_domains=own_domains(conn) or (),
+        keep=keep,
+        account=account,
+        own_domains=own,
         written_to=repo.written_to_addresses(conn),
         now_ms=now_ms or int(time.time() * 1000),
         previous_visit_ms=int(previous) * 1000 if previous else None,
@@ -86,25 +96,35 @@ def load(
     )
     companies, kept = group_messages(messages, ctx)
     hidden = {c: u for c, u in repo.later_decisions(conn).items() if later_active(u, today)}
+    unsub = repo.unsubscribe_states(conn)
+    handled = {k for k, s in unsub.items() if s.unsub_state in repo.HANDLED}
     return ReviewData(
         companies=companies,
         kept_messages=kept,
         hidden=hidden,
         marked=repo.marked_subscriptions(conn),
         total_messages=len(messages),
+        unsub=unsub,
+        handled=handled,
+        done={c.domain for c in companies if review_core.is_done(c, handled)},
     )
+
+
+def keep_list(conn: sqlite3.Connection) -> KeepList:
+    return KeepList(repo.keep_rules(conn))
 
 
 def view_counts(data: ReviewData) -> dict[str, int]:
     return {
-        v: len(review_core.select(data.companies, view=v, hidden=data.hidden, marked=data.marked))
+        v: len(review_core.select(data.companies, view=v, hidden=data.hidden, marked=data.marked,
+                                  done=data.done))
         for v in review_core.VIEWS
     }
 
 
 def table(data: ReviewData, view: str, query: str, sort: str, descending: bool) -> list[Company]:
     rows = review_core.select(
-        data.companies, view=view, query=query, hidden=data.hidden, marked=data.marked
+        data.companies, view=view, query=query, hidden=data.hidden, marked=data.marked, done=data.done
     )
     return review_core.sort(rows, sort, descending)
 
@@ -120,11 +140,11 @@ def load_company(conn: sqlite3.Connection, domain: str) -> tuple[ReviewData, Com
 
 def mark(conn: sqlite3.Connection, domain: str, key: SubscriptionKey, marked: bool) -> bool:
     """Record an unsubscribe choice. Refused (False) unless the subscription is currently
-    shown for review: not kept, and offering one-click unsubscribe."""
+    shown for review: not kept, offering one-click unsubscribe, and not unsubscribed already."""
     if marked:
-        _, found = load_company(conn, domain)
+        data, found = load_company(conn, domain)
         sub = next((s for s in found.subscriptions if s.key == key), None) if found else None
-        if sub is None or not sub.one_click:
+        if sub is None or not sub.one_click or key in data.handled:
             return False
     repo.set_marked(conn, domain, [key], marked)
     return True
@@ -132,10 +152,11 @@ def mark(conn: sqlite3.Connection, domain: str, key: SubscriptionKey, marked: bo
 
 def mark_all(conn: sqlite3.Connection, domain: str, marked: bool) -> int:
     """Tick (or untick) every subscription of a company that can be marked. Returns how many."""
-    _, found = load_company(conn, domain)
+    data, found = load_company(conn, domain)
     if found is None:
         return 0
-    keys = [s.key for s in found.subscriptions if s.one_click or not marked]
+    keys = [s.key for s in found.subscriptions
+            if not marked or (s.one_click and s.key not in data.handled)]
     repo.set_marked(conn, domain, keys, marked)
     return len(keys)
 

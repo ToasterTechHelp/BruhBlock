@@ -1,0 +1,9 @@
+<div id="unsub-bar" hx-get="/unsubscribe/bar" hx-trigger="marks-changed from:body, review-changed from:body" hx-swap="outerHTML">
+{% if ticked %}
+  <article class="notice unsub-bar">
+    <strong>{{ ticked|num }} subscription{{ "s" if ticked != 1 }} ticked.</strong>
+    <a href="/unsubscribe" role="button" class="small">Unsubscribe…</a>
+    <small>You'll see exactly what happens before anything is sent.</small>
+  </article>
+{% endif %}
+</div>

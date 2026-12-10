@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 
 from bruhblock.db import repo
-from bruhblock.services import review, scan_jobs
+from bruhblock.services import action_jobs, review, scan_jobs
 from bruhblock.web.routes.deps import db, render
 
 router = APIRouter()
@@ -16,11 +16,15 @@ def status_context(request: Request, conn) -> dict:
     account = request.app.state.account.state
     runner = request.app.state.runner
     active = runner.active() or account.busy
+    jobs = repo.latest_jobs(conn)
+    runs = [j for j in (jobs.get(action_jobs.UNSUBSCRIBE), jobs.get(action_jobs.RESTORE)) if j]
     return dict(
         account=account,
         account_email=review.account_email(conn),
-        jobs=repo.latest_jobs(conn),
+        jobs=jobs,
         job_labels=scan_jobs.LABELS,
+        action_run=max(runs, key=lambda j: j.id, default=None),
+        action_labels=action_jobs.LABELS,
         active=active,
         cached=repo.count_messages(conn),
     )

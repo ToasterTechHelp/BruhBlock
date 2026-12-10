@@ -21,7 +21,8 @@ def table_context(conn, view: str, q: str, sort: str, dir: str) -> dict:
     rows = review.table(data, view if view in VIEWS else "review", q, sort, dir != "asc")
     counts = review.view_counts(data)
     return dict(
-        data=data, rows=rows, view=view, q=q, sort=sort, dir=dir, counts=counts, views=VIEWS
+        data=data, rows=rows, view=view, q=q, sort=sort, dir=dir, counts=counts, views=VIEWS,
+        ticked=len(data.marked),
     )
 
 
@@ -55,6 +56,8 @@ def company(request: Request, domain: str, conn=Depends(db)):
         domain=domain,
         hidden_until=data.hidden.get(domain),
         marked=data.marked,
+        unsub=data.unsub,
+        handled=data.handled,
         presets=LATER_PRESETS,
         account=review.account_email(conn),
     )

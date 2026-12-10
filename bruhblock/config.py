@@ -12,8 +12,10 @@ KEEP_FILE = DATA_DIR / "keep.json"
 # ---------------------------------------------------------------- Gmail access
 
 SCOPE_READONLY = "https://www.googleapis.com/auth/gmail.readonly"
+# Read, label and move to Trash. Can't permanently delete (batchDelete needs full access).
+SCOPE_MODIFY = "https://www.googleapis.com/auth/gmail.modify"
 # Never add "https://mail.google.com/": it allows permanent deletion.
-SCOPES = [SCOPE_READONLY]
+SCOPES = [SCOPE_READONLY, SCOPE_MODIFY]
 
 # Only these headers are requested; message bodies are never downloaded.
 METADATA_HEADERS = [
@@ -76,8 +78,12 @@ TRANSACTIONAL_SHARE = 0.5  # company is "likely transactional" if this share of 
 VISIT_GAP_HOURS = 6  # server starts closer together than this count as the same visit
 SIGN_IN_TIMEOUT_SECONDS = 300
 
-# ---------------------------------------------------------------- unsubscribing (Phase 2)
+# ---------------------------------------------------------------- unsubscribing and trash
 
 USER_AGENT = "Mozilla/5.0 (compatible; BruhBlock/0.1)"  # never personal info
 UNSUB_TIMEOUT_SECONDS = 15
 UNSUB_MAX_PARALLEL = 8  # across different hosts; one at a time per host
+# Per sender + alias, at most this many lists get a request (the newest); the rest are "covered".
+UNSUB_CAP_PER_SENDER = 5
+TRASH_CHUNK = 500  # message IDs per batchModify call (Gmail allows 1000)
+TRASH_PREVIEW_MAX_AGE_MINUTES = 60  # an older "find mail" preview must be redone before trashing

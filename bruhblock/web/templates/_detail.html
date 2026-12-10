@@ -22,8 +22,9 @@
     <button class="outline secondary small close" onclick="closeDetail(this.closest('td'))">Close</button>
   </div>
 
-  <h6>Subscriptions <small>(sender + your address + mailing list). Tick the ones to unsubscribe from in Phase 2.</small></h6>
-  {% set markable = c.subscriptions|selectattr("one_click")|list %}
+  <h6>Subscriptions <small>(sender + your address + mailing list). Tick the ones to unsubscribe from, then use
+    Unsubscribe… at the top of the page.</small></h6>
+  {% set markable = c.subscriptions|selectattr("one_click")|rejectattr("key", "in", handled)|list %}
   {% if markable|length > 1 %}
   <p>
     <button class="outline small" hx-post="/mark-all" hx-vals='{{ {"company": c.domain, "marked": 1}|tojson }}'
@@ -39,9 +40,13 @@
     <tbody>
     {% for s in c.subscriptions %}
       <tr>
-        <td>{% if s.one_click %}
+        {% set u = unsub.get(s.key) %}
+        <td>{% if s.key in handled %}
+              <small class="ok">{{ "Unsubscribed" if u.unsub_state == "sent" else "Covered" }} {{ u.unsub_at|sday }}</small>
+            {% elif s.one_click %}
               {% with company=c.domain, key=s.key, checked=s.key in marked, refused=False %}{% include "_mark.html" %}{% endwith %}
-            {% else %}<small title="Only one-click (RFC 8058) unsubscribes are supported. You can still keep it, or trash it in Phase 2.">no one-click</small>{% endif %}</td>
+              {% if u %}<br><small class="warn" title="{{ u.unsub_detail }}">Last try {{ u.unsub_state }}</small>{% endif %}
+            {% else %}<small title="Only one-click (RFC 8058) unsubscribes are supported.">no one-click</small>{% endif %}</td>
         <td>{{ s.key.sender }}</td>
         <td>{{ s.key.alias or "(not one of your addresses)" }}</td>
         <td><small>{{ s.key.list_id }}</small></td>

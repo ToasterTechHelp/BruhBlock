@@ -36,7 +36,8 @@ def csrf(client):
 
 
 def test_pages_render(client):
-    for path in ("/", "/table", "/keep", "/status", "/company/shop.com"):
+    for path in ("/", "/table", "/keep", "/status", "/company/shop.com", "/unsubscribe", "/done",
+                 "/done/body", "/unsubscribe/bar"):
         assert client.get(path).status_code == 200, path
 
 
@@ -61,6 +62,8 @@ def test_invalid_keep_value_is_rejected(client):
     ("/scan/inbox_scan", {}), ("/connect", {}), ("/mark-all", {"company": "shop.com", "marked": 1}),
     ("/mark", {"company": "shop.com", "sender": "a@shop.com", "marked": 1}),
     ("/settings/domains", {"domains": "example.net"}), ("/later", {"company": "a.com", "preset": "1 week"}),
+    ("/unsubscribe/run", {"subs": 1}), ("/unsubscribe/trash-preview", {"subs": 1, "trash": 1}),
+    ("/retry", {"subs": 1}), ("/undo/1", {}), ("/resume/1", {}),
 ])
 def test_every_action_needs_the_csrf_token(client, path, data):
     assert client.post(path, data=data).status_code == 403

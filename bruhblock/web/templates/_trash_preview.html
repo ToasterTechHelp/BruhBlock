@@ -1,0 +1,27 @@
+{% if job is none %}
+  <button type="button" hx-post="/unsubscribe/run" hx-include="#run" hx-target="#run-msg"
+    {% if not sending %}disabled{% endif %}
+    hx-confirm="Send {{ sending }} unsubscribe request{{ 's' if sending != 1 }}? This can't be undone.">
+    Unsubscribe from {{ sending|num }}</button>
+{% elif job.state in ("queued", "running") %}
+  <div hx-get="/unsubscribe/trash-preview/{{ job.id }}?sending={{ sending }}" hx-trigger="load delay:2s" hx-target="#trash-area">
+    <p aria-busy="true">{% if job.state == "queued" %}Waiting for the current scan to finish{% else %}{{ job.detail or "Searching Gmail" }}{% endif %}
+      {% if job.total %}<small>{{ job.done|num }} / {{ job.total|num }}</small>{% endif %}</p>
+  </div>
+  <button type="button" disabled>Unsubscribe and trash…</button>
+{% elif job.state == "done" %}
+  <input type="hidden" name="find_job" value="{{ job.id }}">
+  <p><strong>{{ total|num }} email{{ "s" if total != 1 }} will go to Trash.</strong> <small>{{ job.detail }}</small></p>
+  {% for g in groups %}
+  <details>
+    <summary>{{ g.sender }} → {{ g.alias or "(not one of your addresses)" }}: {{ g.count|num }}</summary>
+    <ul class="subjects">{% for f in g.samples %}<li><small>{{ f.internal_date|day }} · {{ f.subject }}</small></li>{% endfor %}
+      {% if g.count > g.samples|length %}<li><small>… and {{ (g.count - g.samples|length)|num }} more</small></li>{% endif %}</ul>
+  </details>
+  {% endfor %}
+  <button type="button" hx-post="/unsubscribe/run" hx-include="#run" hx-target="#run-msg"
+    hx-confirm="Send {{ sending }} unsubscribe request{{ 's' if sending != 1 }} and move {{ total }} email{{ 's' if total != 1 }} to Trash? Unsubscribing can't be undone. Trashed mail can be restored from the Done page for 30 days.">
+    Unsubscribe from {{ sending|num }} and trash {{ total|num }} email{{ "s" if total != 1 }}</button>
+{% else %}
+  <p class="warn">Couldn't search Gmail: {{ job.error or "the search was interrupted" }}. Untick and tick "Also trash" to try again.</p>
+{% endif %}

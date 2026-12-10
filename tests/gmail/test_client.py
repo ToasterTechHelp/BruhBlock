@@ -112,3 +112,31 @@ def test_failed_token_refresh_is_fatal_not_retried():
     assert isinstance(result.fatal, GmailAccessError) and not result.failed
     with pytest.raises(GmailAccessError):
         GmailClient(FakeGoogleService(pages=[RefreshError("invalid_grant")])).list_message_ids("q")
+
+
+def test_modify_labels_uses_one_batch_call():
+    service = FakeGoogleService()
+    assert GmailClient(service).modify_labels(["1", "2"], add=("TRASH",)) == []
+    assert service.modify_calls == [
+        {"userId": "me", "body": {"ids": ["1", "2"], "addLabelIds": ["TRASH"], "removeLabelIds": []}}
+    ]
+
+
+def test_modify_labels_falls_back_per_message_when_one_is_missing():
+    service = FakeGoogleService(modify_errors={"batch": http_error(400), "2": http_error(404)})
+    missing = GmailClient(service).modify_labels(["1", "2"], remove=("TRASH",))
+    assert missing == ["2"]
+    assert [c.get("id") for c in service.modify_calls] == [None, "1", "2"]
+
+
+def test_modify_labels_raises_on_errors_other_than_not_found():
+    # a 400 for one message is a bad request, not "message gone"
+    service = FakeGoogleService(modify_errors={"batch": http_error(400), "2": http_error(400)})
+    with pytest.raises(HttpError):
+        GmailClient(service).modify_labels(["1", "2"], add=("TRASH",))
+
+
+def test_modify_labels_stops_on_access_errors():
+    service = FakeGoogleService(modify_errors={"batch": http_error(403, PERMISSION_403)})
+    with pytest.raises(GmailAccessError):
+        GmailClient(service).modify_labels(["1"], add=("TRASH",))

@@ -112,6 +112,12 @@ def group_messages(messages: Iterable[ReviewMessage], ctx: GroupingContext) -> t
     return companies, kept
 
 
+def subscription_key(m, account: str, own_domains: tuple[str, ...]) -> SubscriptionKey:
+    """The subscription a message belongs to. The review page (what gets ticked) and
+    unsubscribe planning (which email's link to use) must agree on this exactly."""
+    return SubscriptionKey(m.from_addr, alias_for(m.recipients, account, own_domains), m.list_id)
+
+
 def _company(domain: str, msgs: list[ReviewMessage], ctx: GroupingContext) -> Company:
     msgs = sorted(msgs, key=lambda m: m.internal_date, reverse=True)  # newest first
 
@@ -119,10 +125,10 @@ def _company(domain: str, msgs: list[ReviewMessage], ctx: GroupingContext) -> Co
     senders: dict[str, list[ReviewMessage]] = defaultdict(list)
     aliases: Counter = Counter()
     for m in msgs:
-        alias = alias_for(m.recipients, ctx.account, ctx.own_domains)
-        subs[SubscriptionKey(m.from_addr, alias, m.list_id)].append(m)
+        key = subscription_key(m, ctx.account, ctx.own_domains)
+        subs[key].append(m)
         senders[m.from_addr].append(m)
-        aliases[alias] += 1
+        aliases[key.alias] += 1
 
     subscriptions = [
         Subscription(

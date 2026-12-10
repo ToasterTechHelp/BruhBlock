@@ -30,6 +30,13 @@ SORTS = {
 }
 
 
+def is_done(company: Company, handled: Collection[SubscriptionKey]) -> bool:
+    """Every one-click subscription of the company was unsubscribed (or covered by the
+    cap). Its other subscriptions can't be unsubscribed, so nothing is left to act on."""
+    one_click = [s.key for s in company.subscriptions if s.one_click]
+    return bool(one_click) and all(k in handled for k in one_click)
+
+
 def select(
     companies: list[Company],
     *,
@@ -37,11 +44,15 @@ def select(
     query: str = "",
     hidden: Collection[str] = (),
     marked: Collection[SubscriptionKey] = (),
+    done: Collection[str] = (),
 ) -> list[Company]:
-    """Companies for a view. Hidden (decide later) companies only appear in the 'later' view."""
+    """Companies for a view. Hidden (decide later) companies only appear in the 'later'
+    view. Done companies appear in none (they're on the Done page)."""
     query = query.strip().lower()
     out = []
     for c in companies:
+        if c.domain in done:
+            continue
         if (c.domain in hidden) != (view == "later"):
             continue
         if view == "new" and not c.is_new:

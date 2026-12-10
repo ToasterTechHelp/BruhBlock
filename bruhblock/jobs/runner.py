@@ -3,7 +3,8 @@
 Scans share one Gmail quota, so they run in order rather than together.
 Progress is saved to the jobs table, so the page shows it after a refresh. If
 the server stops mid-job, the job is marked 'interrupted' at the next start and
-the page offers to resume it. Resuming is safe: scans skip what's cached.
+the page offers to resume it. Resuming is safe: scans skip what's cached, and
+action jobs record each item's result (job_items) and only redo unfinished ones.
 """
 
 from __future__ import annotations
@@ -29,16 +30,25 @@ class JobRunner:
         self._pending: set[str] = set()  # kinds queued or running
         self._worker: threading.Thread | None = None
 
-    def start(self, kind: str) -> bool:
-        """Queue a job. False if one of that kind is already queued or running."""
+    def start(self, kind: str, params: dict | None = None, *, resume: int | None = None) -> int | None:
+        """Queue a job (or, with `resume`, queue that interrupted or failed job again:
+        action jobs then carry on with their unfinished items). Returns the job id, or None if one of
+        that kind is already queued or running."""
         if kind not in self._jobs:
             raise ValueError(f"Unknown job: {kind}")
         with self._lock:
             if kind in self._pending:
-                return False
+                return None
             conn = connection.connect(run_migrations=False)
             try:
-                job_id = repo.create_job(conn, kind)
+                if resume is None:
+                    job_id = repo.create_job(conn, kind, params)
+                else:
+                    job = repo.get_job(conn, resume)
+                    if job is None or job.kind != kind or job.state not in ("interrupted", "failed"):
+                        return None
+                    job_id = resume
+                    repo.update_job(conn, job_id, state="queued", error="", finished_at=None)
             finally:
                 conn.close()
             self._pending.add(kind)
@@ -46,7 +56,7 @@ class JobRunner:
             if self._worker is None or not self._worker.is_alive():
                 self._worker = threading.Thread(target=self._work, daemon=True, name="jobs")
                 self._worker.start()
-        return True
+        return job_id
 
     def active(self) -> bool:
         with self._lock:

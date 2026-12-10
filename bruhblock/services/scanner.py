@@ -24,6 +24,12 @@ INBOX_BACKFILL_KEY = "inbox_backfill"
 SENT_BACKFILL_KEY = "sent_backfill"
 
 
+def require_full_listing(conn) -> None:
+    """Make the next inbox scan list everything again (e.g. after mail came back
+    from Trash that an incremental listing wouldn't find)."""
+    repo.set_meta(conn, INBOX_BACKFILL_KEY, "")
+
+
 @dataclass
 class Progress:
     total: int
@@ -225,6 +231,21 @@ def fetch_metadata(
 ) -> Progress:
     """Fetch and save received-mail headers in paced batches."""
     return _fetch(client, ids, _save_received(conn), on_progress=on_progress, sleep=sleep, clock=clock)
+
+
+def fetch_records(
+    client: GmailClient,
+    ids: list[str],
+    *,
+    on_progress: ProgressCallback | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list:
+    """Fetch and parse received-mail headers in paced batches, without caching them.
+    Messages Gmail keeps failing on are left out."""
+    records = []
+    _fetch(client, ids, lambda msgs: records.extend(parse_message(m) for m in msgs),
+           on_progress=on_progress, sleep=sleep)
+    return records
 
 
 def _fetch(

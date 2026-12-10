@@ -16,3 +16,5 @@ tr.detail-row > td:empty { padding: 0; border: 0; }
 .subjects { margin: 0; }
 .msg { margin-left: .4rem; }
 .sub-scroll { max-height: 28rem; overflow: auto; }
+.unsub-bar { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+.unsub-bar [role=button] { margin: 0; }

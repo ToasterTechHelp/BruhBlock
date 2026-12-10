@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Unsubscribe · BruhBlock{% endblock %}
+{% block content %}
+{% include "_status.html" %}
+<h2>Unsubscribe</h2>
+{% if not subs %}
+  <p>Nothing is ticked. Tick subscriptions on the <a href="/">Review</a> page first.</p>
+{% else %}
+  <p><strong>{{ counts[SEND]|num }} unsubscribe request{{ "s" if counts[SEND] != 1 }}</strong> will be sent.
+    {% if counts["skipped"] %}{{ counts["skipped"]|num }} will be skipped (reasons below).{% endif %}
+    {% if counts[COVERED] %}{{ counts[COVERED]|num }} are covered by newer lists from the same sender, so no request is needed.{% endif %}</p>
+  <p><small>Each request goes to the "one-click unsubscribe" link in that subscription's newest email.
+    "Sent" means the company accepted the request, not that it's confirmed: a later status check shows whether they stop.
+    Unsubscribing can't be undone from here.</small></p>
+
+  <form id="run">
+    {% for s in subs %}<input type="hidden" name="subs" value="{{ s.id }}">{% endfor %}
+    <label>
+      <input type="checkbox" name="trash" value="1" hx-post="/unsubscribe/trash-preview" hx-include="#run"
+        hx-target="#trash-area" hx-trigger="change">
+      Also trash their mail
+    </label>
+    <p><small>Only mail from these senders to these addresses of yours, from any date (not just the scanned year).
+      Starred and Important mail and anything on your Keep list are never trashed. You'll see the emails before confirming,
+      and trashed mail can be restored from the Done page for 30 days (then Gmail empties its Trash).</small></p>
+    <div id="trash-area">{% with job=None, sending=counts[SEND] %}{% include "_trash_preview.html" %}{% endwith %}</div>
+    <span id="run-msg"></span>
+  </form>
+
+  {% for company, items in companies.items() %}
+  <h5>{{ company }}</h5>
+  <div class="overflow-auto">
+  <table class="sub">
+    <thead><tr><th>Sender</th><th>Sent to</th><th>List</th><th>What happens</th></tr></thead>
+    <tbody>
+    {% for s, p in items %}
+      <tr>
+        <td>{{ s.key.sender }}</td>
+        <td>{{ s.key.alias or "(not one of your addresses)" }}</td>
+        <td><small>{{ s.key.list_id }}</small></td>
+        <td>{% if p.state == SEND %}<span class="ok">Unsubscribe</span> <small>via {{ p.url.split("/")[2] }}</small>
+            {% elif p.state == COVERED %}<small>{{ p.reason }}</small>
+            {% else %}<small class="warn">Skipped: {{ p.reason }}</small>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endfor %}
+{% endif %}
+{% endblock %}

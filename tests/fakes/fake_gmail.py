@@ -20,6 +20,7 @@ class FakeGmailClient:
         retry_after: float = 0.0,
         account: str = "me@example.com",
         read_ids: set[str] | None = None,
+        search: dict[str, list[str]] | None = None,
     ):
         """messages: id -> fake message. fail_counts: id -> times to fail before succeeding.
         rate_limit: whether those failures are rate limits. fatal_on: id whose batch fails fatally."""
@@ -34,6 +35,10 @@ class FakeGmailClient:
         self.batches: list[list[str]] = []
         self.headers_requested: list[list[str] | None] = []
         self.last_query: str | None = None
+        # query -> ids, for searches other than scans (e.g. trash searches). If set,
+        # unknown queries return nothing.
+        self.search = search
+        self.modify_calls: list[tuple[list[str], tuple, tuple]] = []
 
     @classmethod
     def with_ids(cls, ids, **kwargs):
@@ -44,7 +49,24 @@ class FakeGmailClient:
         if query.endswith(" is:read"):
             return [i for i in self.messages if i in self.read_ids]
         self.last_query = query
+        if self.search is not None:
+            if query in self.search or not query.endswith(" in:inbox"):
+                return list(self.search.get(query, []))
+            base = self.search.get(query.removesuffix(" in:inbox"), [])
+            return [i for i in base if "INBOX" in self.messages.get(i, {}).get("labelIds", [])]
         return list(self.messages)
+
+    def modify_labels(self, ids, *, add=(), remove=()):
+        """Apply label changes to the fake messages; unknown IDs are reported missing."""
+        self.modify_calls.append((list(ids), tuple(add), tuple(remove)))
+        missing = []
+        for mid in ids:
+            if mid not in self.messages:
+                missing.append(mid)
+                continue
+            labels = [l for l in self.messages[mid]["labelIds"] if l not in remove]
+            self.messages[mid]["labelIds"] = labels + [l for l in add if l not in labels]
+        return missing
 
     def account_email(self) -> str:
         return self.account
@@ -101,14 +123,34 @@ class _Batch:
                 self.callback(mid, fake_message(mid), None)
 
 
-class FakeGoogleService:
-    """Mimics service.users().messages().list/get and new_batch_http_request."""
+class _ModifyRequest:
+    def __init__(self, service, kwargs, error):
+        self.service, self.kwargs, self.error = service, kwargs, error
 
-    def __init__(self, pages=None, outcomes=None, batch_raises=None):
+    def execute(self, num_retries=0):
+        self.service.modify_calls.append(self.kwargs)
+        if self.error:
+            raise self.error
+        return {}
+
+
+class FakeGoogleService:
+    """Mimics service.users().messages().list/get/batchModify/modify and new_batch_http_request."""
+
+    def __init__(self, pages=None, outcomes=None, batch_raises=None, modify_errors=None):
         self.pages = list(pages or [])  # successive list() responses; an Exception is raised
         self.outcomes = outcomes or {}  # id -> Exception to deliver to the batch callback
         self.batch_raises = batch_raises
         self.list_calls: list[dict] = []
+        # "batch" or a message id -> Exception raised by batchModify / modify for it
+        self.modify_errors = modify_errors or {}
+        self.modify_calls: list[dict] = []
+
+    def batchModify(self, **kwargs):
+        return _ModifyRequest(self, kwargs, self.modify_errors.get("batch"))
+
+    def modify(self, **kwargs):
+        return _ModifyRequest(self, kwargs, self.modify_errors.get(kwargs["id"]))
 
     def users(self):
         return self

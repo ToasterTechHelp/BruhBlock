@@ -1,7 +1,7 @@
 from bruhblock.db import repo
 from bruhblock.gmail import auth
 from bruhblock.jobs.runner import JobRunner
-from bruhblock.services import scan_jobs
+from bruhblock.services import account, scan_jobs
 
 
 def test_job_success_and_failure_are_recorded(db):
@@ -39,7 +39,7 @@ def test_scan_jobs_never_open_a_browser(db, monkeypatch):
         raise auth.SignInNeeded("no login")
 
     monkeypatch.setattr(auth, "build_service", fake_build_service)
-    runner = JobRunner(scan_jobs.JOBS, on_error=lambda k, e: str(scan_jobs.describe_error(e)[0]))
+    runner = JobRunner(scan_jobs.JOBS, on_error=lambda k, e: str(account.describe_job_error(e)[0]))
     runner.run_now(repo.create_job(db, scan_jobs.INBOX), scan_jobs.INBOX)
     assert seen == {"interactive": False}
     assert repo.latest_jobs(db)[scan_jobs.INBOX].error == "True"
@@ -52,13 +52,13 @@ def test_scan_refuses_an_account_the_cache_does_not_belong_to(db, monkeypatch):
 
     repo.save_messages(db, [parse_message(fake_message(i, to="me@example.com")) for i in range(3)])
     monkeypatch.setattr(auth, "build_service", lambda *a, **k: object())
-    monkeypatch.setattr(scan_jobs, "GmailClient", lambda service: FakeGmailClient(account="other@example.com"))
+    monkeypatch.setattr(account, "GmailClient", lambda service: FakeGmailClient(account="other@example.com"))
     runner = JobRunner(scan_jobs.JOBS, on_error=lambda k, e: type(e).__name__)
     runner.run_now(repo.create_job(db, scan_jobs.INBOX), scan_jobs.INBOX)
     assert repo.latest_jobs(db)[scan_jobs.INBOX].error == "WrongAccount"
     assert repo.get_meta(db, "account_email") is None
 
-    monkeypatch.setattr(scan_jobs, "GmailClient", lambda service: FakeGmailClient(account="me@example.com"))
+    monkeypatch.setattr(account, "GmailClient", lambda service: FakeGmailClient(account="me@example.com"))
     runner.run_now(repo.create_job(db, scan_jobs.INBOX), scan_jobs.INBOX)
     assert repo.latest_jobs(db)[scan_jobs.INBOX].state == "done"
     assert repo.get_meta(db, "account_email") == "me@example.com"

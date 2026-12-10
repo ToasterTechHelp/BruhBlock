@@ -109,3 +109,26 @@ def adopt_account(conn, email: str) -> str | None:
         return problem + " Sign in with the right Google account."
     repo.set_meta(conn, ACCOUNT_KEY, email)
     return None
+
+
+class WrongAccount(Exception):
+    """The saved login is for a different Gmail account than the cached data."""
+
+
+def connected_client(conn) -> GmailClient:
+    """A Gmail client for background jobs: never opens a browser (raises SignInNeeded),
+    and refuses a login for a different account than the cached data."""
+    client = GmailClient(auth.build_service())
+    problem = adopt_account(conn, client.account_email().lower())
+    if problem:
+        raise WrongAccount(problem)
+    return client
+
+
+def describe_job_error(exc: Exception) -> tuple[bool, str]:
+    """(needs sign-in, message to show) for a failed job."""
+    if isinstance(exc, WrongAccount):
+        return True, str(exc)
+    if isinstance(exc, (auth.SignInNeeded, GmailAccessError)):
+        return True, "Gmail login expired, was revoked, or lacks a permission. Click Connect Gmail, then try again."
+    return False, f"{type(exc).__name__}: {exc}"

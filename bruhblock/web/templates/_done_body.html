@@ -1,0 +1,67 @@
+<h2>Done</h2>
+<p>Subscriptions you've unsubscribed from, and the results. A company leaves the Review page once all its
+one-click subscriptions are unsubscribed.</p>
+
+<h4>Runs</h4>
+{% if not runs %}<p><small>Nothing yet.</small></p>{% else %}
+<div class="overflow-auto">
+<table>
+  <thead><tr><th>Started</th><th>What</th><th>State</th><th>Result</th><th></th></tr></thead>
+  <tbody>
+  {% for j in runs %}
+    <tr>
+      <td>{{ j.created_at|sday }}</td>
+      <td>{{ labels[j.kind] }}</td>
+      <td>{% if j.state in ("queued", "running") %}<span aria-busy="true">{{ j.state }}</span>
+          {% elif j.state == "failed" or j.state == "interrupted" %}<span class="warn">{{ j.state }}</span>
+          {% else %}{{ j.state }}{% endif %}</td>
+      <td><small>{{ j.error if j.state == "failed" else j.detail }}</small></td>
+      <td>
+        {% if j.id in resumable %}<button class="small" hx-post="/resume/{{ j.id }}" hx-target="next .msg">Resume</button>{% endif %}
+        {% if j.id in undoable and j.state not in ("queued", "running") %}<button class="outline small" hx-post="/undo/{{ j.id }}"
+          hx-target="next .msg" hx-confirm="Take the emails this run trashed back out of Trash?">Undo trash</button>{% endif %}
+        <span class="msg"></span>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+
+<h4>Subscriptions</h4>
+{% if retryable %}
+<form hx-post="/retry" hx-target="next .msg">
+  {% for id in retryable %}<input type="hidden" name="subs" value="{{ id }}">{% endfor %}
+  <button class="small" type="submit">Retry all failed and skipped ({{ retryable|length }})</button>
+  <small>Uses each subscription's newest cached email, so scan first if new mail arrived.</small>
+</form>
+<span class="msg"></span>
+{% endif %}
+{% if not by_company %}<p><small>Nothing yet.</small></p>{% endif %}
+{% for company, subs in by_company.items() %}
+<h5>{{ company }}</h5>
+<div class="overflow-auto">
+<table class="sub">
+  <thead><tr><th>Sender</th><th>Sent to</th><th>List</th><th>Result</th><th>When</th><th></th></tr></thead>
+  <tbody>
+  {% for s in subs %}
+    <tr>
+      <td>{{ s.key.sender }}</td>
+      <td>{{ s.key.alias or "(not one of your addresses)" }}</td>
+      <td><small>{{ s.key.list_id }}</small></td>
+      <td>{% if s.unsub_state == "sent" %}<span class="ok">Unsubscribed</span>
+          {% elif s.unsub_state == "covered" %}Covered
+          {% elif s.unsub_state == "failed" %}<span class="warn">Failed</span>
+          {% else %}<span class="warn">Skipped</span>{% endif %}
+          <br><small>{{ s.unsub_detail }}</small></td>
+      <td>{{ s.unsub_at|sday }}</td>
+      <td>{% if s.unsub_state in ("failed", "skipped") %}
+        <button class="outline small" hx-post="/retry" hx-vals='{{ {"subs": s.id}|tojson }}' hx-target="next .msg">Retry</button>
+        <span class="msg"></span>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endfor %}
