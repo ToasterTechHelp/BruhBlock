@@ -8,12 +8,37 @@ from googleapiclient.errors import HttpError
 
 from bruhblock import config
 
+RATE_LIMIT_REASONS = (b"ratelimitexceeded", b"userratelimitexceeded")
+
+
+class GmailAccessError(Exception):
+    """Gmail refused access (expired/revoked login, missing permission). Retrying won't help."""
+
 
 @dataclass
 class BatchResult:
     messages: list[dict] = field(default_factory=list)
-    failed: list[str] = field(default_factory=list)  # retryable (rate limits, server errors)
-    missing: list[str] = field(default_factory=list)  # 404: deleted since listing
+    failed: list[str] = field(default_factory=list)  # temporary: retry later
+    missing: list[str] = field(default_factory=list)  # deleted since listing, or unfetchable
+    rate_limited: bool = False  # Gmail asked us to slow down
+    fatal: GmailAccessError | None = None  # stop: retrying can't succeed
+
+
+def classify_error(exc: Exception) -> str:
+    """'missing', 'rate_limited', 'retry' or 'fatal'."""
+    if not isinstance(exc, HttpError):
+        return "retry"  # network problems
+    status = exc.resp.status
+    if status in (400, 404):
+        return "missing"
+    if status == 429:
+        return "rate_limited"
+    if status == 403:
+        content = (exc.content or b"").lower()
+        return "rate_limited" if any(r in content for r in RATE_LIMIT_REASONS) else "fatal"
+    if status == 401:
+        return "fatal"
+    return "retry"  # 5xx and anything else unexpected
 
 
 class GmailClient:
@@ -43,10 +68,15 @@ class GmailClient:
         def on_response(request_id, response, exception):
             if exception is None:
                 result.messages.append(response)
-            elif isinstance(exception, HttpError) and exception.resp.status == 404:
+                return
+            kind = classify_error(exception)
+            if kind == "missing":
                 result.missing.append(request_id)
+            elif kind == "fatal":
+                result.fatal = GmailAccessError(str(exception))
             else:
                 result.failed.append(request_id)
+                result.rate_limited |= kind == "rate_limited"
 
         batch = self._service.new_batch_http_request(callback=on_response)
         for mid in ids:
@@ -58,6 +88,10 @@ class GmailClient:
             )
         try:
             batch.execute()
-        except Exception:  # network hiccup: the whole batch is retryable
+        except HttpError as exc:
+            if classify_error(exc) == "fatal":
+                return BatchResult(fatal=GmailAccessError(str(exc)))
+            return BatchResult(failed=list(ids), rate_limited=classify_error(exc) == "rate_limited")
+        except Exception:  # network hiccup: retry, but it isn't a reason to slow down
             return BatchResult(failed=list(ids))
         return result

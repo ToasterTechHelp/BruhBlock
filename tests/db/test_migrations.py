@@ -29,7 +29,8 @@ def test_existing_scan_py_database_is_adopted_with_data_intact():
     config.DB_FILE.parent.mkdir(parents=True)
     old = sqlite3.connect(config.DB_FILE)
     old.executescript(SCAN_PY_SCHEMA)
-    old.execute("INSERT INTO messages (id, from_addr, schema) VALUES ('m1', 'a@shop.com', 2)")
+    old.execute("INSERT INTO messages (id, from_addr, schema) VALUES ('m1', 'a@shop.com', ?)",
+                (config.PARSE_VERSION,))
     old.commit()
     old.close()
 

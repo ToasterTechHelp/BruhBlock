@@ -18,6 +18,16 @@ def test_gmail_sign_in_is_blocked():
         auth.build_service()
 
 
-def test_network_is_blocked():
+@pytest.mark.parametrize(
+    "attempt",
+    [
+        lambda: socket.create_connection(("example.com", 443)),
+        lambda: socket.getaddrinfo("example.com", 443),
+        lambda: socket.socket().connect(("93.184.215.14", 443)),
+        lambda: socket.socket().connect_ex(("93.184.215.14", 443)),
+    ],
+    ids=["create_connection", "dns", "connect", "connect_ex"],
+)
+def test_network_is_blocked(attempt):
     with pytest.raises(RuntimeError):
-        socket.create_connection(("example.com", 443))
+        attempt()

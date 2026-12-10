@@ -31,7 +31,9 @@ def isolate_from_real_data(tmp_path, monkeypatch):
         raise RuntimeError("Tests must not use the network.")
 
     monkeypatch.setattr(socket.socket, "connect", no_network)
+    monkeypatch.setattr(socket.socket, "connect_ex", no_network)
     monkeypatch.setattr(socket, "create_connection", no_network)
+    monkeypatch.setattr(socket, "getaddrinfo", no_network)  # DNS lookups
 
 
 @pytest.fixture

@@ -1,6 +1,9 @@
+import pytest
+
 from bruhblock import config
 from bruhblock.core.parsing import parse_message
 from bruhblock.db import repo
+from bruhblock.gmail.client import GmailAccessError
 from bruhblock.services import scanner
 from tests.fakes.factories import fake_message
 from tests.fakes.fake_gmail import FakeGmailClient
@@ -44,6 +47,21 @@ def test_pacing_slows_after_rate_limit(db):
     client = FakeGmailClient.with_ids(ids(50), fail_counts={"0": 1})
     scanner.fetch_metadata(client, db, ids(50), sleep=waits.append, clock=lambda: 0.0)
     assert waits[0] == config.PACE_START * config.PACE_SLOWDOWN
+
+
+def test_pacing_does_not_slow_for_non_rate_limit_failures(db):
+    waits = []
+    client = FakeGmailClient.with_ids(ids(50), fail_counts={"0": 1}, rate_limit=False)
+    scanner.fetch_metadata(client, db, ids(50), sleep=waits.append, clock=lambda: 0.0)
+    assert waits[0] == config.PACE_START * config.PACE_SPEEDUP
+
+
+def test_fatal_error_stops_scan_but_keeps_earlier_batches(db):
+    client = FakeGmailClient.with_ids(ids(60), fatal_on="30")
+    with pytest.raises(GmailAccessError):
+        scanner.fetch_metadata(client, db, ids(60), **no_sleep)
+    assert repo.count_messages(db) >= config.BATCH_SIZE  # first batch was saved
+    assert len(client.batches) == 2  # stopped right away, no retries
 
 
 def test_progress_callback_reports(db):

@@ -6,15 +6,24 @@
 
 from __future__ import annotations
 
-from bruhblock.gmail.client import BatchResult
+from bruhblock.gmail.client import BatchResult, GmailAccessError
 from tests.fakes.factories import fake_message
 
 
 class FakeGmailClient:
-    def __init__(self, messages: dict[str, dict] | None = None, fail_counts: dict[str, int] | None = None):
-        """messages: id -> fake message. fail_counts: id -> how many times to fail before succeeding."""
+    def __init__(
+        self,
+        messages: dict[str, dict] | None = None,
+        fail_counts: dict[str, int] | None = None,
+        rate_limit: bool = True,
+        fatal_on: str | None = None,
+    ):
+        """messages: id -> fake message. fail_counts: id -> times to fail before succeeding.
+        rate_limit: whether those failures are rate limits. fatal_on: id whose batch fails fatally."""
         self.messages = messages or {}
         self.fail_counts = dict(fail_counts or {})
+        self.rate_limit = rate_limit
+        self.fatal_on = fatal_on
         self.batches: list[list[str]] = []
 
     @classmethod
@@ -29,9 +38,12 @@ class FakeGmailClient:
         self.batches.append(list(ids))
         result = BatchResult()
         for mid in ids:
-            if self.fail_counts.get(mid, 0) > 0:
+            if mid == self.fatal_on:
+                result.fatal = GmailAccessError("login revoked")
+            elif self.fail_counts.get(mid, 0) > 0:
                 self.fail_counts[mid] -= 1
                 result.failed.append(mid)
+                result.rate_limited |= self.rate_limit
             elif mid in self.messages:
                 result.messages.append(self.messages[mid])
             else:

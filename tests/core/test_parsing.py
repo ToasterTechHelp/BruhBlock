@@ -77,6 +77,32 @@ def test_list_id_auth_results_and_version_saved():
     assert r.parse_version == config.PARSE_VERSION
 
 
+def test_only_gmails_topmost_auth_header_is_kept():
+    m = fake_message(1, extra_headers=[
+        ("Authentication-Results", "mx.google.com; dkim=pass; dmarc=fail"),
+        ("Authentication-Results", "evil.example; dmarc=pass"),
+    ])
+    assert parse_message(m).auth_results == "mx.google.com; dkim=pass; dmarc=fail"
+
+
+def test_forged_gmail_auth_header_below_a_non_gmail_one_is_ignored():
+    # A sender-added header labelled mx.google.com is never at the top; Gmail's own is.
+    m = fake_message(1, extra_headers=[
+        ("Authentication-Results", "relay.example; dmarc=fail"),
+        ("Authentication-Results", "mx.google.com; dmarc=pass"),
+    ])
+    assert parse_message(m).auth_results == ""
+
+
+def test_no_auth_header_gives_empty_auth_results():
+    assert parse_message(fake_message(1)).auth_results == ""
+
+
+def test_parse_version_read_at_call_time(monkeypatch):
+    monkeypatch.setattr(config, "PARSE_VERSION", 99)
+    assert parse_message(fake_message(1)).parse_version == 99
+
+
 def test_missing_headers_do_not_crash():
     r = parse_message({"id": "1", "payload": {"headers": []}})
     assert r.from_addr == "" and not r.one_click and r.recipients == ()

@@ -1,13 +1,36 @@
 from types import SimpleNamespace
 
+import pytest
 from googleapiclient.errors import HttpError
 
-from bruhblock.gmail.client import GmailClient
+from bruhblock.gmail.client import GmailAccessError, GmailClient, classify_error
 from tests.fakes.fake_gmail import FakeGoogleService
 
 
-def http_error(status):
-    return HttpError(SimpleNamespace(status=status, reason="x"), b"{}")
+def http_error(status, content=b"{}"):
+    return HttpError(SimpleNamespace(status=status, reason="x"), content)
+
+
+RATE_LIMIT_403 = b'{"error": {"errors": [{"reason": "rateLimitExceeded"}]}}'
+PERMISSION_403 = b'{"error": {"errors": [{"reason": "insufficientPermissions"}]}}'
+
+
+@pytest.mark.parametrize(
+    "exc, expected",
+    [
+        (http_error(404), "missing"),
+        (http_error(400), "missing"),
+        (http_error(429), "rate_limited"),
+        (http_error(403, RATE_LIMIT_403), "rate_limited"),
+        (http_error(403, PERMISSION_403), "fatal"),
+        (http_error(401), "fatal"),
+        (http_error(500), "retry"),
+        (http_error(503), "retry"),
+        (ConnectionError("down"), "retry"),
+    ],
+)
+def test_classify_error(exc, expected):
+    assert classify_error(exc) == expected
 
 
 def test_list_follows_pages():
@@ -24,14 +47,25 @@ def test_list_handles_no_results():
 
 
 def test_batch_separates_found_missing_and_retryable():
-    service = FakeGoogleService(outcomes={"2": http_error(404), "3": http_error(429)})
-    result = GmailClient(service).get_metadata(["1", "2", "3"])
+    service = FakeGoogleService(outcomes={"2": http_error(404), "3": http_error(429), "4": http_error(500)})
+    result = GmailClient(service).get_metadata(["1", "2", "3", "4"])
     assert [m["id"] for m in result.messages] == ["1"]
     assert result.missing == ["2"]
-    assert result.failed == ["3"]
+    assert result.failed == ["3", "4"]
+    assert result.rate_limited and result.fatal is None
 
 
-def test_whole_batch_retryable_on_network_error():
+def test_server_errors_alone_are_not_rate_limiting():
+    result = GmailClient(FakeGoogleService(outcomes={"1": http_error(503)})).get_metadata(["1"])
+    assert result.failed == ["1"] and not result.rate_limited
+
+
+def test_auth_failure_is_fatal():
+    result = GmailClient(FakeGoogleService(outcomes={"1": http_error(401)})).get_metadata(["1", "2"])
+    assert isinstance(result.fatal, GmailAccessError)
+
+
+def test_network_error_retries_whole_batch_without_slowing_down():
     service = FakeGoogleService(batch_raises=ConnectionError("down"))
     result = GmailClient(service).get_metadata(["1", "2"])
-    assert result.failed == ["1", "2"] and not result.messages
+    assert result.failed == ["1", "2"] and not result.messages and not result.rate_limited

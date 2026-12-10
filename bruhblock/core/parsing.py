@@ -31,8 +31,8 @@ class MessageRecord:
     labels: tuple[str, ...]
     subject: str
     list_id: str
-    auth_results: str  # raw Authentication-Results header(s)
-    parse_version: int = config.PARSE_VERSION
+    auth_results: str  # Gmail's own Authentication-Results header only (see gmail_auth_results)
+    parse_version: int
 
 
 class UnsubMethod(StrEnum):
@@ -67,6 +67,18 @@ def unsub_method(list_unsub: str, one_click: bool) -> UnsubMethod:
     return UnsubMethod.NONE
 
 
+def gmail_auth_results(values: list[str]) -> str:
+    """Return Gmail's own Authentication-Results header, or "" if it isn't there.
+
+    Senders and relays can add their own (possibly forged) Authentication-Results
+    headers further down, and can even label them "mx.google.com". Gmail adds its
+    header at the top, so only the first one is trusted, and only if it is Gmail's.
+    """
+    if values and values[0].lstrip().lower().startswith("mx.google.com"):
+        return values[0]
+    return ""
+
+
 def parse_message(msg: dict) -> MessageRecord:
     headers: dict[str, list[str]] = defaultdict(list)
     for h in msg.get("payload", {}).get("headers", []):
@@ -96,5 +108,6 @@ def parse_message(msg: dict) -> MessageRecord:
         labels=tuple(msg.get("labelIds", [])),
         subject=first("subject"),
         list_id=first("list-id"),
-        auth_results="\n".join(headers["authentication-results"]),
+        auth_results=gmail_auth_results(headers["authentication-results"]),
+        parse_version=config.PARSE_VERSION,
     )

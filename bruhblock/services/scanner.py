@@ -37,11 +37,12 @@ ProgressCallback = Callable[[Progress], None]
 def catch_up(
     client: GmailClient,
     conn: sqlite3.Connection,
-    days: int = config.DEFAULT_SCAN_DAYS,
+    days: int | None = None,
     *,
     on_progress: ProgressCallback | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> ScanResult:
+    days = days or config.DEFAULT_SCAN_DAYS
     ids = client.list_message_ids(config.SCAN_QUERY.format(days=days))
     known = repo.current_message_ids(conn)
     new_ids = [i for i in ids if i not in known]
@@ -76,6 +77,8 @@ def fetch_metadata(
         result = client.get_metadata(chunk)
 
         repo.save_messages(conn, (parse_message(m) for m in result.messages))
+        if result.fatal:
+            raise result.fatal  # e.g. login revoked: stop instead of retrying for hours
 
         for mid in reversed(result.failed):
             attempts[mid] += 1
@@ -86,7 +89,7 @@ def fetch_metadata(
 
         # Deleted-since-listing messages count as done: there's nothing to fetch.
         progress.done += len(chunk) - len(result.failed)
-        progress.pace = pacer.record(rate_limited=bool(result.failed))
+        progress.pace = pacer.record(rate_limited=result.rate_limited)
         if on_progress:
             on_progress(progress)
 

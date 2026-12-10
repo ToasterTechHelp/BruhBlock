@@ -30,7 +30,8 @@ METADATA_HEADERS = [
 ]
 
 # Bump when METADATA_HEADERS or parsing changes; older rows get re-fetched.
-PARSE_VERSION = 2
+# 3: auth_results keeps only Gmail's own (topmost) Authentication-Results header.
+PARSE_VERSION = 3
 
 # Everything you received. Gmail excludes Spam and Trash from searches by default.
 SCAN_QUERY = "newer_than:{days}d -in:sent -in:drafts -in:chats"

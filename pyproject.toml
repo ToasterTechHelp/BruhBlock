@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "google-api-python-client>=2.150",
     "google-auth-oauthlib>=1.2",
-    "tldextract>=5.1",
+    "tldextract>=5.3",
 ]
 
 [dependency-groups]

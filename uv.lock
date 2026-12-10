@@ -27,7 +27,7 @@ dev = [
 requires-dist = [
     { name = "google-api-python-client", specifier = ">=2.150" },
     { name = "google-auth-oauthlib", specifier = ">=1.2" },
-    { name = "tldextract", specifier = ">=5.1" },
+    { name = "tldextract", specifier = ">=5.3" },
 ]
 
 [package.metadata.requires-dev]
