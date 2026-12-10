@@ -79,3 +79,36 @@ def test_network_error_retries_whole_batch_without_slowing_down():
     service = FakeGoogleService(batch_raises=ConnectionError("down"))
     result = GmailClient(service).get_metadata(["1", "2"])
     assert result.failed == ["1", "2"] and not result.messages and not result.rate_limited
+
+
+class _Resp(dict):
+    """Like httplib2.Response: a dict of lowercase headers with a status."""
+
+    def __init__(self, status, headers):
+        super().__init__(headers)
+        self.status, self.reason = status, "x"
+
+
+def test_retry_after_from_rate_limited_message_is_reported_and_capped():
+    limited = HttpError(_Resp(429, {"retry-after": "12"}), b"{}")
+    huge = HttpError(_Resp(429, {"retry-after": "99999"}), b"{}")
+    result = GmailClient(FakeGoogleService(outcomes={"1": limited})).get_metadata(["1"])
+    assert result.retry_after == 12
+    result = GmailClient(FakeGoogleService(outcomes={"1": huge})).get_metadata(["1"])
+    assert result.retry_after == 60  # config.RETRY_AFTER_MAX
+
+
+def test_missing_or_unreadable_retry_after_is_zero():
+    for headers in ({}, {"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}):
+        exc = HttpError(_Resp(429, headers), b"{}")
+        assert GmailClient(FakeGoogleService(outcomes={"1": exc})).get_metadata(["1"]).retry_after == 0
+
+
+def test_failed_token_refresh_is_fatal_not_retried():
+    from google.auth.exceptions import RefreshError
+
+    assert classify_error(RefreshError("invalid_grant")) == "fatal"
+    result = GmailClient(FakeGoogleService(batch_raises=RefreshError("invalid_grant"))).get_metadata(["1"])
+    assert isinstance(result.fatal, GmailAccessError) and not result.failed
+    with pytest.raises(GmailAccessError):
+        GmailClient(FakeGoogleService(pages=[RefreshError("invalid_grant")])).list_message_ids("q")

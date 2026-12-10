@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import dataclasses
 import sqlite3
+import time
 from collections.abc import Iterable
 
 from bruhblock import config
+from bruhblock.core.grouping import ReviewMessage, SubscriptionKey
+from bruhblock.core.keep import KeepRule
 from bruhblock.core.parsing import MessageRecord
 
 
@@ -45,3 +48,215 @@ def current_message_ids(conn: sqlite3.Connection) -> set[str]:
 
 def count_messages(conn: sqlite3.Connection) -> int:
     return conn.execute("SELECT count(*) FROM messages").fetchone()[0]
+
+
+def newest_message_date(conn: sqlite3.Connection) -> int | None:
+    """ms since epoch of the newest cached message, or None if there are none."""
+    return conn.execute("SELECT max(internal_date) FROM messages").fetchone()[0]
+
+
+def review_messages(conn: sqlite3.Connection) -> list[ReviewMessage]:
+    rows = conn.execute(
+        "SELECT id, internal_date, from_name, from_addr, from_domain, recipients, labels, "
+        "one_click, list_unsub, list_id, subject FROM messages WHERE from_addr != ''"
+    )
+    return [
+        ReviewMessage(
+            id=r[0],
+            internal_date=r[1] or 0,
+            from_name=r[2] or "",
+            from_addr=r[3] or "",
+            from_domain=r[4] or "",
+            recipients=tuple(filter(None, (r[5] or "").split(","))),
+            labels=tuple(filter(None, (r[6] or "").split(","))),
+            one_click=bool(r[7]),
+            has_unsub=bool(r[8]),
+            list_id=r[9] or "",
+            subject=r[10] or "",
+        )
+        for r in rows
+    ]
+
+
+def recipient_lists(conn: sqlite3.Connection) -> list[list[str]]:
+    return [(r[0] or "").split(",") for r in conn.execute("SELECT recipients FROM messages")]
+
+
+# ---------------------------------------------------------------- meta
+
+
+def get_meta(conn: sqlite3.Connection, key: str, default: str | None = None) -> str | None:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else default
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+    conn.commit()
+
+
+# ---------------------------------------------------------------- keep rules
+
+
+def keep_rules(conn: sqlite3.Connection) -> list[KeepRule]:
+    return [
+        KeepRule(level=r[1], value=r[2], note=r[3], id=r[0])
+        for r in conn.execute("SELECT id, level, value, note FROM keep_rules ORDER BY level, value")
+    ]
+
+
+def add_keep_rule(conn: sqlite3.Connection, level: str, value: str, note: str = "") -> None:
+    conn.execute(
+        "INSERT INTO keep_rules (level, value, note, created_at) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(level, value) DO UPDATE SET note = CASE WHEN excluded.note != '' "
+        "THEN excluded.note ELSE keep_rules.note END",
+        (level, value, note, int(time.time())),
+    )
+    conn.commit()
+
+
+def delete_keep_rule(conn: sqlite3.Connection, rule_id: int) -> None:
+    conn.execute("DELETE FROM keep_rules WHERE id = ?", (rule_id,))
+    conn.commit()
+
+
+# ---------------------------------------------------------------- decisions
+
+
+def later_decisions(conn: sqlite3.Connection) -> dict[str, str]:
+    """company -> until date (YYYY-MM-DD)."""
+    return dict(conn.execute("SELECT company, until FROM decisions WHERE state = 'later'"))
+
+
+def set_later(conn: sqlite3.Connection, company: str, until: str) -> None:
+    conn.execute(
+        "INSERT INTO decisions (company, state, until, updated_at) VALUES (?, 'later', ?, ?) "
+        "ON CONFLICT(company) DO UPDATE SET state = 'later', until = excluded.until, "
+        "updated_at = excluded.updated_at",
+        (company, until, int(time.time())),
+    )
+    conn.commit()
+
+
+def clear_decision(conn: sqlite3.Connection, company: str) -> None:
+    conn.execute("DELETE FROM decisions WHERE company = ?", (company,))
+    conn.commit()
+
+
+# ---------------------------------------------------------------- subscriptions
+
+
+def marked_subscriptions(conn: sqlite3.Connection) -> set[SubscriptionKey]:
+    return {
+        SubscriptionKey(*r)
+        for r in conn.execute("SELECT sender, alias, list_id FROM subscriptions WHERE marked = 1")
+    }
+
+
+def marked_subscriptions_by_company(conn: sqlite3.Connection) -> list[tuple[str, SubscriptionKey]]:
+    return [
+        (r[0], SubscriptionKey(r[1], r[2], r[3]))
+        for r in conn.execute(
+            "SELECT company, sender, alias, list_id FROM subscriptions WHERE marked = 1"
+        )
+    ]
+
+
+def set_marked(conn: sqlite3.Connection, company: str, key: SubscriptionKey, marked: bool) -> None:
+    conn.execute(
+        "INSERT INTO subscriptions (company, sender, alias, list_id, marked, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(sender, alias, list_id) DO UPDATE SET "
+        "marked = excluded.marked, updated_at = excluded.updated_at",
+        (company, key.sender, key.alias, key.list_id, int(marked), int(time.time())),
+    )
+    conn.commit()
+
+
+# ---------------------------------------------------------------- sent folder
+
+
+def sent_message_ids(conn: sqlite3.Connection) -> set[str]:
+    return {r[0] for r in conn.execute("SELECT id FROM sent_messages")}
+
+
+def newest_sent_date(conn: sqlite3.Connection) -> int | None:
+    return conn.execute("SELECT max(internal_date) FROM sent_messages").fetchone()[0]
+
+
+def save_sent(conn: sqlite3.Connection, items: Iterable[tuple[str, int, Iterable[str]]]) -> int:
+    """Record sent messages (id, internal_date, recipients). Each message counts once."""
+    saved = 0
+    with conn:  # one transaction: a message and its recipient counts go in together
+        for msg_id, date, recipients in items:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO sent_messages (id, internal_date) VALUES (?, ?)", (msg_id, date)
+            )
+            if cur.rowcount == 0:
+                continue  # already counted
+            saved += 1
+            for address in set(recipients):
+                conn.execute(
+                    "INSERT INTO sent_recipients (address, count, last_date) VALUES (?, 1, ?) "
+                    "ON CONFLICT(address) DO UPDATE SET count = count + 1, "
+                    "last_date = max(coalesce(last_date, 0), excluded.last_date)",
+                    (address, date),
+                )
+    return saved
+
+
+def written_to_addresses(conn: sqlite3.Connection) -> frozenset[str]:
+    return frozenset(r[0] for r in conn.execute("SELECT address FROM sent_recipients"))
+
+
+# ---------------------------------------------------------------- jobs
+
+
+@dataclasses.dataclass
+class JobRow:
+    id: int
+    kind: str
+    state: str
+    done: int
+    total: int
+    detail: str
+    error: str
+    created_at: int
+    finished_at: int | None
+
+
+def create_job(conn: sqlite3.Connection, kind: str) -> int:
+    cur = conn.execute(
+        "INSERT INTO jobs (kind, state, created_at) VALUES (?, 'queued', ?)", (kind, int(time.time()))
+    )
+    conn.commit()
+    return cur.lastrowid
+
+
+def update_job(conn: sqlite3.Connection, job_id: int, **fields) -> None:
+    if fields.get("state") in ("done", "failed", "interrupted"):
+        fields.setdefault("finished_at", int(time.time()))
+    assignments = ", ".join(f"{k} = :{k}" for k in fields)
+    conn.execute(f"UPDATE jobs SET {assignments} WHERE id = :id", {**fields, "id": job_id})
+    conn.commit()
+
+
+def latest_jobs(conn: sqlite3.Connection) -> dict[str, JobRow]:
+    """Newest job of each kind."""
+    rows = conn.execute(
+        "SELECT id, kind, state, done, total, detail, error, created_at, finished_at FROM jobs "
+        "WHERE id IN (SELECT max(id) FROM jobs GROUP BY kind)"
+    )
+    return {r[1]: JobRow(*r) for r in rows}
+
+
+def mark_unfinished_jobs_interrupted(conn: sqlite3.Connection) -> int:
+    cur = conn.execute(
+        "UPDATE jobs SET state = 'interrupted', finished_at = ? WHERE state IN ('queued', 'running')",
+        (int(time.time()),),
+    )
+    conn.commit()
+    return cur.rowcount

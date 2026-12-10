@@ -1,6 +1,11 @@
 import json
 
+import pytest
+
+from bruhblock import config
+from bruhblock.gmail import auth
 from bruhblock.gmail.auth import load_saved_login
+from tests.conftest import REAL_GET_CREDENTIALS
 
 READ = "https://www.googleapis.com/auth/gmail.readonly"
 MODIFY = "https://www.googleapis.com/auth/gmail.modify"
@@ -36,3 +41,17 @@ def test_missing_or_corrupt_token_gives_no_login(tmp_path):
     bad = tmp_path / "bad.json"
     bad.write_text("not json")
     assert load_saved_login(bad, [READ]) is None
+
+
+def test_non_interactive_never_starts_browser_sign_in(monkeypatch):
+    def explode(*a, **k):
+        raise AssertionError("browser sign-in started")
+
+    monkeypatch.setattr(auth.InstalledAppFlow, "from_client_secrets_file", explode)
+    config.CREDENTIALS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    config.CREDENTIALS_FILE.write_text("{}")
+    with pytest.raises(auth.SignInNeeded):
+        REAL_GET_CREDENTIALS(interactive=False)  # no saved login
+    write_token(config.TOKEN_FILE, [READ])
+    with pytest.raises(auth.SignInNeeded):
+        REAL_GET_CREDENTIALS([READ, MODIFY], interactive=False)  # missing permission

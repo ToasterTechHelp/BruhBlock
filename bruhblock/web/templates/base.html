@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}BruhBlock{% endblock %}</title>
+  <link rel="stylesheet" href="/static/pico.min.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js"></script>
+</head>
+<body hx-headers='{{ {"X-CSRF-Token": csrf_token}|tojson }}'>
+  <header class="container-fluid">
+    <nav>
+      <ul><li><strong><a href="/" class="brand">BruhBlock</a></strong></li></ul>
+      <ul>
+        <li><a href="/">Review</a></li>
+        <li><a href="/keep">Keep list</a></li>
+      </ul>
+    </nav>
+  </header>
+  <main class="container-fluid">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

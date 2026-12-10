@@ -98,3 +98,25 @@ def test_save_is_idempotent(db):
     repo.save_messages(db, [rec])
     repo.save_messages(db, [rec])
     assert repo.count_messages(db) == 1
+
+
+def test_backup_is_made_before_migrating_an_existing_database():
+    conn = scan_py_database([("m1", "", 3)])
+    backups = sorted(config.DB_FILE.parent.glob("backup-before-migration-*.db"))
+    assert [b.name for b in backups] == ["backup-before-migration-001.db"]
+    copy = sqlite3.connect(backups[0])
+    assert copy.execute("SELECT id FROM messages").fetchall() == [("m1",)]
+    copy.close()
+    conn.close()
+
+
+def test_no_backup_for_a_new_database(db):
+    assert not list(config.DB_FILE.parent.glob("backup-*.db"))
+
+
+def test_sent_recipients_count_each_message_once(db):
+    repo.save_sent(db, [("s1", 100, ["a@shop.com", "a@shop.com", "b@x.org"]), ("s2", 300, ["a@shop.com"])])
+    repo.save_sent(db, [("s1", 100, ["a@shop.com"])])
+    rows = {r[0]: (r[1], r[2]) for r in db.execute("SELECT address, count, last_date FROM sent_recipients")}
+    assert rows == {"a@shop.com": (2, 300), "b@x.org": (1, 100)}
+    assert repo.written_to_addresses(db) == {"a@shop.com", "b@x.org"}

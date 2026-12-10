@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Keep list · BruhBlock{% endblock %}
+{% block content %}
+<h2>Keep list</h2>
+<p>Anything matching a rule here is never offered for unsubscribing or trashing. Kept mail is left
+out of the review page entirely. A backup copy is saved to <code>data/keep.json</code>.</p>
+
+<form hx-post="/keep" hx-target="#add-msg">
+  <input type="hidden" name="refresh" value="1">
+  <fieldset role="group">
+    <select name="level" aria-label="Level">
+      <option value="domain">Company domain</option>
+      <option value="sender">Sender address</option>
+      <option value="alias">Your address (any sender)</option>
+    </select>
+    <input name="value" placeholder="shop.com or name@shop.com" required>
+    <input name="note" placeholder="Note (optional)">
+    <button type="submit">Add</button>
+  </fieldset>
+  <span id="add-msg"></span>
+</form>
+
+<table class="striped">
+  <thead><tr><th>Level</th><th>Value</th><th>Note</th><th></th></tr></thead>
+  <tbody>
+  {% for r in rules %}
+    <tr>
+      <td>{{ {"domain": "Company domain", "sender": "Sender", "alias": "Your address"}[r.level] }}</td>
+      <td>{{ r.value }}</td>
+      <td>{{ r.note }}</td>
+      <td><button class="outline secondary small" hx-post="/keep/{{ r.id }}/delete"
+            hx-confirm="Remove this keep rule? Its mail will show up for review again.">Remove</button></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4">No keep rules yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h3>Your addresses</h3>
+<p>Your Gmail address: <strong>{{ account or "not known yet (connect Gmail)" }}</strong>.
+Your own domains (for aliases like <code>shopname@yourdomain</code>), separated by commas:</p>
+<form hx-post="/settings/domains" hx-target="#domains-msg">
+  <fieldset role="group">
+    <input name="domains" value="{{ (own_domains if own_domains is not none else suggested)|join(', ') }}"
+      placeholder="yourdomain.com">
+    <button type="submit">Save</button>
+  </fieldset>
+  <span id="domains-msg"></span>
+  {% if suggested %}<small>Guessed from your mail: {{ suggested|join(', ') }}</small>{% endif %}
+</form>
+{% endblock %}

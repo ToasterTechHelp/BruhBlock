@@ -1,0 +1,50 @@
+<div id="table-state" hidden>
+  <input type="hidden" name="sort" value="{{ sort }}">
+  <input type="hidden" name="dir" value="{{ dir }}">
+</div>
+{% macro th(key, label, title="") -%}
+  {% set next_dir = "asc" if (sort == key and dir == "desc") else "desc" %}
+  <th scope="col" {% if title %}title="{{ title }}"{% endif %}>
+    <a href="#" hx-get="/table" hx-target="#table" hx-include="#filters"
+       hx-vals='{{ {"sort": key, "dir": next_dir}|tojson }}'>{{ label }}{% if sort == key %} {{ "▼" if dir == "desc" else "▲" }}{% endif %}</a>
+  </th>
+{%- endmacro %}
+<p><small>{{ rows|length }} companies shown · {{ "{:,}".format(data.total_messages) }} emails cached
+  · {{ "{:,}".format(data.kept_messages) }} kept emails hidden</small></p>
+<div class="overflow-auto">
+<table class="striped companies">
+  <thead><tr>
+    <th></th>
+    {{ th("domain", "Company") }}
+    {{ th("count", "Emails") }}
+    {{ th("per_week", "Per week", "Last 90 days") }}
+    {{ th("unread", "Unread") }}
+    {{ th("last_seen", "Last seen") }}
+    {{ th("written_to", "Written to", "You've emailed one of its sender addresses") }}
+    {{ th("transactional", "Transactional?", "A guess only: receipts, orders, security mail") }}
+    {{ th("one_click", "One-click", "Offers one-click unsubscribe") }}
+    {{ th("new", "New", "First email since your last visit") }}
+  </tr></thead>
+  <tbody>
+  {% for c in rows %}
+    <tr>
+      <td><button class="outline small expand" title="Details" hx-get="/company/{{ c.domain|urlencode }}"
+            hx-target="#d-{{ loop.index }}">▸</button></td>
+      <td><strong>{{ c.name or c.domain }}</strong><br><small>{{ c.domain }}</small>
+        {% if c.domain in data.hidden %}<br><small>hidden until {{ data.hidden[c.domain] }}</small>{% endif %}</td>
+      <td>{{ "{:,}".format(c.count) }}</td>
+      <td>{{ "%.1f"|format(c.per_week) }}</td>
+      <td>{{ "%.0f"|format(c.pct_unread) }}%</td>
+      <td>{{ c.last_seen|day }}</td>
+      <td>{{ "yes" if c.written_to else "" }}</td>
+      <td>{{ "likely" if c.likely_transactional else "" }}</td>
+      <td>{{ {"all": "yes", "some": "some", "none": "no"}[c.one_click] }}</td>
+      <td>{{ "new" if c.is_new else "" }}</td>
+    </tr>
+    <tr class="detail-row"><td colspan="10" id="d-{{ loop.index }}"></td></tr>
+  {% else %}
+    <tr><td colspan="10">Nothing here.{% if not data.total_messages %} Connect Gmail and run a scan to get started.{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>

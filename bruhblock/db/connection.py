@@ -45,10 +45,32 @@ def migrate(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> int:
     return current
 
 
-def connect() -> sqlite3.Connection:
+def connect(*, run_migrations: bool = True) -> sqlite3.Connection:
+    """Open the database. The web server migrates once at startup, then opens
+    connections with run_migrations=False (one per request or job thread)."""
     config.DB_FILE.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(config.DB_FILE)
+    # check_same_thread=False: FastAPI may run a request's dependency and handler
+    # on different worker threads. Each connection is still used by one request at a time.
+    conn = sqlite3.connect(config.DB_FILE, timeout=15, check_same_thread=False)
     conn.execute("PRAGMA journal_mode = WAL")  # lets the web page read while jobs write
     conn.execute("PRAGMA foreign_keys = ON")
-    migrate(conn)
+    if run_migrations:
+        backup_before_migrating(conn)
+        migrate(conn)
     return conn
+
+
+def backup_before_migrating(conn: sqlite3.Connection) -> Path | None:
+    """Copy a database that has data to data/backup-before-migration-NNN.db before
+    applying migrations NNN onwards. Returns the backup path, or None if not needed."""
+    pending = [n for n, _ in migrations() if n > schema_version(conn)]
+    has_tables = conn.execute("SELECT count(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]
+    if not pending or not has_tables:
+        return None
+    target = config.DB_FILE.with_name(f"backup-before-migration-{pending[0]:03d}.db")
+    if not target.exists():
+        dest = sqlite3.connect(target)
+        with dest:
+            conn.backup(dest)
+        dest.close()
+    return target

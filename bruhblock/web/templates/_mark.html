@@ -1,0 +1,7 @@
+<span class="mark">
+  <input type="checkbox" name="marked" value="1" {% if checked %}checked{% endif %}
+    aria-label="Unsubscribe from {{ key.sender }} at {{ key.alias }}"
+    hx-post="/mark" hx-target="closest .mark" hx-swap="outerHTML"
+    hx-vals='{{ {"company": company, "sender": key.sender, "alias": key.alias, "list_id": key.list_id}|tojson }}'>
+  {% if refused %}<small class="warn">Not available (kept, or no one-click).</small>{% endif %}
+</span>

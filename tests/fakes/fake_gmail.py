@@ -17,6 +17,8 @@ class FakeGmailClient:
         fail_counts: dict[str, int] | None = None,
         rate_limit: bool = True,
         fatal_on: str | None = None,
+        retry_after: float = 0.0,
+        account: str = "me@example.com",
     ):
         """messages: id -> fake message. fail_counts: id -> times to fail before succeeding.
         rate_limit: whether those failures are rate limits. fatal_on: id whose batch fails fatally."""
@@ -24,7 +26,10 @@ class FakeGmailClient:
         self.fail_counts = dict(fail_counts or {})
         self.rate_limit = rate_limit
         self.fatal_on = fatal_on
+        self.retry_after = retry_after
+        self.account = account
         self.batches: list[list[str]] = []
+        self.headers_requested: list[list[str] | None] = []
         self.last_query: str | None = None
 
     @classmethod
@@ -35,8 +40,12 @@ class FakeGmailClient:
         self.last_query = query
         return list(self.messages)
 
-    def get_metadata(self, ids) -> BatchResult:
+    def account_email(self) -> str:
+        return self.account
+
+    def get_metadata(self, ids, headers=None) -> BatchResult:
         self.batches.append(list(ids))
+        self.headers_requested.append(headers)
         result = BatchResult()
         for mid in ids:
             if mid == self.fatal_on:
@@ -45,6 +54,8 @@ class FakeGmailClient:
                 self.fail_counts[mid] -= 1
                 result.failed.append(mid)
                 result.rate_limited |= self.rate_limit
+                if self.rate_limit:
+                    result.retry_after = max(result.retry_after, self.retry_after)
             elif mid in self.messages:
                 result.messages.append(self.messages[mid])
             else:

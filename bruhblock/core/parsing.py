@@ -92,3 +92,16 @@ def parse_message(msg: dict) -> MessageRecord:
         raw_headers=json.dumps(raw),
         parse_version=config.PARSE_VERSION,
     )
+
+
+SENT_RECIPIENT_HEADERS = ("to", "cc", "bcc")
+
+
+def sent_recipients(msg: dict) -> tuple[str, ...]:
+    """Lowercased addresses a sent message went to (To, Cc, Bcc)."""
+    values = [
+        h["value"]
+        for h in msg.get("payload", {}).get("headers", [])
+        if h["name"].lower() in SENT_RECIPIENT_HEADERS
+    ]
+    return tuple(sorted({addr.strip().lower() for _, addr in getaddresses(values) if "@" in addr}))

@@ -1,0 +1,18 @@
+:root { --pico-font-size: 15px; }
+.brand { text-decoration: none; }
+.status { margin-bottom: 1rem; }
+.status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; }
+.status progress { margin: .25rem 0 0; }
+button.small { padding: .2rem .6rem; font-size: .85em; margin: .15rem 0; width: auto; }
+.ok { color: var(--pico-ins-color); }
+.warn { color: var(--pico-del-color); }
+.notice { border-left: 4px solid var(--pico-primary); }
+table.companies td, table.companies th { vertical-align: top; }
+tr.detail-row > td:empty { padding: 0; border: 0; }
+.detail { padding: .5rem 0 1rem; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: 1rem; }
+.detail-actions .close { margin-left: auto; }
+.detail table { font-size: .9em; }
+.subjects { margin: 0; }
+.msg { margin-left: .4rem; }
+.sub-scroll { max-height: 28rem; overflow: auto; }

@@ -1,0 +1,97 @@
+<div class="detail" hx-get="/company/{{ domain|urlencode }}" hx-trigger="detail-changed from:body"
+     hx-target="closest td">
+{% if not c %}
+  <p>Nothing left to review for {{ domain }} (everything from it is kept).
+  <button class="outline small" onclick="this.closest('td').innerHTML=''">Close</button></p>
+{% else %}
+  <div class="detail-actions">
+    <button class="small" hx-post="/keep" hx-vals='{{ {"level": "domain", "value": c.domain}|tojson }}'
+      hx-target="next .msg" title="Never offer to remove anything from {{ c.domain }}">Keep {{ c.domain }}</button>
+    {% if hidden_until %}
+      <span>Hidden until {{ hidden_until }}.</span>
+      <button class="outline small" hx-post="/later/clear" hx-vals='{{ {"company": c.domain}|tojson }}'
+        hx-target="next .msg">Show again</button>
+    {% else %}
+      <span>Decide later:</span>
+      {% for label in presets %}
+      <button class="outline small" hx-post="/later" hx-vals='{{ {"company": c.domain, "preset": label}|tojson }}'
+        hx-target="next .msg">{{ label }}</button>
+      {% endfor %}
+    {% endif %}
+    <span class="msg"></span>
+    <button class="outline secondary small close" onclick="this.closest('td').innerHTML=''">Close</button>
+  </div>
+
+  <h6>Subscriptions <small>(sender + your address + mailing list). Tick the ones to unsubscribe from in Phase 2.</small></h6>
+  {% set markable = c.subscriptions|selectattr("one_click")|list %}
+  {% if markable|length > 1 %}
+  <p>
+    <button class="outline small" hx-post="/mark-all" hx-vals='{{ {"company": c.domain, "marked": 1}|tojson }}'
+      hx-target="next .msg">Select all ({{ markable|length }})</button>
+    <button class="outline secondary small" hx-post="/mark-all" hx-vals='{{ {"company": c.domain, "marked": 0}|tojson }}'
+      hx-target="next .msg">Clear all</button>
+    <span class="msg"></span>
+  </p>
+  {% endif %}
+  <div class="sub-scroll">
+  <table class="sub">
+    <thead><tr><th>Unsubscribe</th><th>Sender</th><th>Sent to</th><th>List</th><th>Emails</th><th>Last seen</th><th>Newest subject</th></tr></thead>
+    <tbody>
+    {% for s in c.subscriptions %}
+      <tr>
+        <td>{% if s.one_click %}
+              {% with company=c.domain, key=s.key, checked=s.key in marked, refused=False %}{% include "_mark.html" %}{% endwith %}
+            {% else %}<small title="Only one-click (RFC 8058) unsubscribes are supported. You can still keep it, or trash it in Phase 2.">no one-click</small>{% endif %}</td>
+        <td>{{ s.key.sender }}</td>
+        <td>{{ s.key.alias or "(not one of your addresses)" }}</td>
+        <td><small>{{ s.key.list_id }}</small></td>
+        <td>{{ s.count }}</td>
+        <td>{{ s.last_seen|day }}</td>
+        <td><small>{{ s.newest_subject }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  <div class="grid">
+    <div>
+      <h6>Sender addresses</h6>
+      <table>
+        <thead><tr><th>Address</th><th>Emails</th><th>Written to</th><th></th></tr></thead>
+        <tbody>
+        {% for s in c.senders %}
+          <tr>
+            <td>{{ s.address }}<br><small>{{ s.name }}</small></td>
+            <td>{{ s.count }}</td>
+            <td>{{ "yes" if s.written_to else "" }}</td>
+            <td><button class="outline small" hx-post="/keep" hx-vals='{{ {"level": "sender", "value": s.address}|tojson }}'
+                  hx-target="next .msg">Keep</button><span class="msg"></span></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <h6>Your addresses receiving its mail</h6>
+      <table>
+        <thead><tr><th>Address</th><th>Emails</th><th></th></tr></thead>
+        <tbody>
+        {% for a in c.aliases %}
+          <tr>
+            <td>{{ a.address or "(not one of your addresses)" }}{% if a.address == account %} <small>(your Gmail address)</small>{% endif %}</td>
+            <td>{{ a.count }}</td>
+            <td>{% if a.address and a.address != account %}<button class="outline small" hx-post="/keep"
+                  hx-vals='{{ {"level": "alias", "value": a.address}|tojson }}' hx-target="next .msg"
+                  title="Keeps all mail sent to this address, from every company">Keep address</button><span class="msg"></span>{% endif %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h6>Recent subjects</h6>
+  <ul class="subjects">{% for subject in c.sample_subjects %}<li><small>{{ subject }}</small></li>{% endfor %}</ul>
+{% endif %}
+</div>

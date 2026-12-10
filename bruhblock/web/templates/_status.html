@@ -1,0 +1,47 @@
+<section id="status" class="status"
+  {% if active %}hx-get="/status?was_active=1" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <div class="status-grid">
+    <div>
+      <strong>Gmail</strong>
+      {% if account.status == "signed_in" %}
+        <span class="ok">Connected</span>{% if account_email %} <small>({{ account_email }})</small>{% endif %}
+      {% elif account.status == "checking" %}
+        <span aria-busy="true">Checking login</span>
+      {% elif account.status == "signing_in" %}
+        <span aria-busy="true">Signing in</span>
+      {% else %}
+        <span class="warn">Not connected</span>
+      {% endif %}
+      {% if account.message %}<br><small>{{ account.message }}</small>{% endif %}
+      {% if account.status not in ("checking", "signing_in") %}
+      <br><button class="{% if account.status == 'signed_in' %}outline secondary{% endif %} small"
+        hx-post="/connect" hx-target="#status" hx-swap="outerHTML">
+        {% if account.status == "signed_in" %}Sign in again{% else %}Connect Gmail{% endif %}</button>
+      {% endif %}
+    </div>
+    {% for kind, label in job_labels.items() %}
+    {% set job = jobs.get(kind) %}
+    <div>
+      <strong>{{ label }}</strong>
+      {% if job and job.state in ("queued", "running") %}
+        <span aria-busy="true">{{ "Waiting" if job.state == "queued" else "Running" }}</span><br>
+        <small>{{ job.detail }}</small>
+        {% if job.total %}<progress value="{{ job.done }}" max="{{ job.total }}"></progress>
+        <small>{{ "{:,}".format(job.done) }} / {{ "{:,}".format(job.total) }}</small>{% endif %}
+      {% else %}
+        {% if job %}
+          {% if job.state == "done" %}<small>Last run {{ (job.finished_at * 1000)|day }}: {{ job.detail }}</small>
+          {% elif job.state == "failed" %}<small class="warn">Failed: {{ job.error }}</small>
+          {% elif job.state == "interrupted" %}<small class="warn">Interrupted by a restart ({{ "{:,}".format(job.done) }} / {{ "{:,}".format(job.total) }} done).</small>
+          {% endif %}
+        {% else %}<small>Never run.</small>{% endif %}
+        <br><button class="small {% if job and job.state == 'done' %}outline{% endif %}"
+          hx-post="/scan/{{ kind }}" hx-target="#status" hx-swap="outerHTML"
+          {% if account.status != "signed_in" %}disabled title="Connect Gmail first"{% endif %}>
+          {% if job and job.state == "interrupted" %}Resume{% elif kind == "sent_scan" and not job %}Scan Sent folder{% else %}Scan now{% endif %}</button>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <div><strong>Cached</strong><br><small>{{ "{:,}".format(cached) }} emails</small></div>
+  </div>
+</section>

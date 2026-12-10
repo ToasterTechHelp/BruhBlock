@@ -10,6 +10,9 @@ from bruhblock.db import connection
 from bruhblock.gmail import auth
 
 REAL_DATA_DIR = config.DATA_DIR
+LOOPBACK_IPS = {"127.0.0.1", "::1"}
+# The real function, for the one test that checks it never starts a browser sign-in.
+REAL_GET_CREDENTIALS = auth.get_credentials
 
 
 def data_paths() -> dict[str, Path]:
@@ -35,12 +38,24 @@ def isolate_from_real_data(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "get_credentials", no_real_gmail)
     monkeypatch.setattr(auth, "build_service", no_real_gmail)
 
-    # No outbound network at all.
+    # No outbound network at all. Loopback IPs stay allowed: on Windows, asyncio's
+    # event loop (used by the web test client) talks to itself over a 127.0.0.1 socket pair.
     def no_network(*args, **kwargs):
         raise RuntimeError("Tests must not use the network.")
 
-    monkeypatch.setattr(socket.socket, "connect", no_network)
-    monkeypatch.setattr(socket.socket, "connect_ex", no_network)
+    real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
+
+    def loopback_only(real):
+        def guarded(sock, address, *args, **kwargs):
+            host = address[0] if isinstance(address, tuple) else None
+            if host not in LOOPBACK_IPS:
+                no_network()
+            return real(sock, address, *args, **kwargs)
+
+        return guarded
+
+    monkeypatch.setattr(socket.socket, "connect", loopback_only(real_connect))
+    monkeypatch.setattr(socket.socket, "connect_ex", loopback_only(real_connect_ex))
     monkeypatch.setattr(socket, "create_connection", no_network)
     monkeypatch.setattr(socket, "getaddrinfo", no_network)  # DNS lookups
 

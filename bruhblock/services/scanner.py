@@ -1,7 +1,13 @@
-"""Catch-up scan: list recent mail, fetch headers for anything not cached yet."""
+"""Scans: catch up on received mail, and read the Sent folder (recipients only).
+
+Both list message IDs, skip what's already cached, and fetch headers for the
+rest in paced batches. Once a full listing has nothing left to fetch, later
+scans only list mail since the newest cached message (incremental).
+"""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from collections import Counter, deque
@@ -9,10 +15,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from bruhblock import config
-from bruhblock.core.parsing import parse_message
+from bruhblock.core.parsing import parse_message, sent_recipients
 from bruhblock.db import repo
 from bruhblock.gmail.client import GmailClient
 from bruhblock.gmail.pacing import AdaptivePacer
+
+INBOX_BACKFILL_KEY = "inbox_backfill"
+SENT_BACKFILL_KEY = "sent_backfill"
 
 
 @dataclass
@@ -21,6 +30,7 @@ class Progress:
     done: int = 0
     gave_up: int = 0
     pace: float = 0.0
+    rate_limited_batches: int = 0
 
 
 @dataclass
@@ -29,9 +39,83 @@ class ScanResult:
     already_cached: int
     fetched: int
     gave_up: int
+    incremental: bool = False
 
 
 ProgressCallback = Callable[[Progress], None]
+StageCallback = Callable[[str], None]
+
+
+def _after(newest_ms: int, now: float) -> str:
+    """Gmail `after:` term (epoch seconds) a little before the newest cached message.
+    Clamped to now, so one message with a future date can't freeze listing."""
+    newest_s = min(newest_ms // 1000, int(now))
+    return f" after:{newest_s - config.INCREMENTAL_OVERLAP_SECONDS}"
+
+
+def _incremental_since(conn: sqlite3.Connection, key: str, scope: dict, now: float) -> int | None:
+    """When the last complete full listing for `scope` happened, if incremental listing
+    may be used now; None means list fully.
+
+    Full listings repeat every FULL_LISTING_DAYS: `after:` filters on the received
+    date, so mail that shows up late (moved out of Spam, restored from Trash) with
+    an older date is only found by a full listing.
+    """
+    try:
+        marker = json.loads(repo.get_meta(conn, key) or "{}")
+    except ValueError:
+        return None
+    at = marker.pop("at", None)
+    if marker != scope or not isinstance(at, int):
+        return None
+    return at if now - at < config.FULL_LISTING_DAYS * 86400 else None
+
+
+def _scan(
+    client: GmailClient,
+    conn: sqlite3.Connection,
+    *,
+    key: str,
+    scope: dict,
+    base_query: str,
+    newest: int | None,
+    known: set[str],
+    save: Callable[[list[dict]], None],
+    headers: list[str] | None,
+    stage_labels: tuple[str, str, str],  # incremental listing, full listing, fetching
+    on_progress: ProgressCallback | None,
+    on_stage: StageCallback | None,
+    sleep: Callable[[float], None],
+    now: float,
+) -> ScanResult:
+    since = _incremental_since(conn, key, scope, now) if newest is not None else None
+    incremental = since is not None
+    query = base_query + (_after(newest, now) if incremental else "")
+
+    if on_stage:
+        on_stage(stage_labels[0] if incremental else stage_labels[1])
+    ids = client.list_message_ids(query)
+    new_ids = [i for i in ids if i not in known]
+
+    # Clear the marker while fetching: newest-first fetching moves the "newest cached"
+    # date forward right away, so if this run stops part-way, an incremental listing
+    # next time would skip the older mail not fetched yet. Set again only on a clean finish.
+    repo.set_meta(conn, key, "")
+    if on_stage:
+        on_stage(stage_labels[2])
+    progress = _fetch(client, new_ids, save, headers=headers, on_progress=on_progress, sleep=sleep)
+
+    # Given-up messages would be skipped by later incremental listings: list fully again.
+    if progress.gave_up == 0:
+        listed_at = since if incremental else int(now)  # incremental runs keep the full listing's date
+        repo.set_meta(conn, key, json.dumps({**scope, "at": listed_at}, sort_keys=True))
+    return ScanResult(
+        listed=len(ids),
+        already_cached=len(ids) - len(new_ids),
+        fetched=progress.done,
+        gave_up=progress.gave_up,
+        incremental=incremental,
+    )
 
 
 def catch_up(
@@ -40,19 +124,59 @@ def catch_up(
     days: int | None = None,
     *,
     on_progress: ProgressCallback | None = None,
+    on_stage: StageCallback | None = None,
     sleep: Callable[[float], None] = time.sleep,
+    now: float | None = None,
 ) -> ScanResult:
     if days is None:
         days = config.DEFAULT_SCAN_DAYS
-    ids = client.list_message_ids(config.SCAN_QUERY.format(days=days))
-    known = repo.current_message_ids(conn)
-    new_ids = [i for i in ids if i not in known]
-    progress = fetch_metadata(client, conn, new_ids, on_progress=on_progress, sleep=sleep)
-    return ScanResult(
-        listed=len(ids),
-        already_cached=len(ids) - len(new_ids),
-        fetched=progress.done,
-        gave_up=progress.gave_up,
+
+    def save(messages: list[dict]) -> None:
+        repo.save_messages(conn, (parse_message(m) for m in messages))
+
+    return _scan(
+        client, conn,
+        key=INBOX_BACKFILL_KEY,
+        scope={"days": days, "parse_version": config.PARSE_VERSION},
+        base_query=config.SCAN_QUERY.format(days=days),
+        newest=repo.newest_message_date(conn),
+        known=repo.current_message_ids(conn),
+        save=save,
+        headers=None,
+        stage_labels=("Listing new mail", "Listing mail (full listing)", "Fetching headers"),
+        on_progress=on_progress, on_stage=on_stage, sleep=sleep,
+        now=time.time() if now is None else now,
+    )
+
+
+def scan_sent(
+    client: GmailClient,
+    conn: sqlite3.Connection,
+    *,
+    on_progress: ProgressCallback | None = None,
+    on_stage: StageCallback | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    now: float | None = None,
+) -> ScanResult:
+    """Record who you've written to: all time on the first run, then only new sent mail."""
+
+    def save(messages: list[dict]) -> None:
+        repo.save_sent(
+            conn, [(m["id"], int(m.get("internalDate", 0)), sent_recipients(m)) for m in messages]
+        )
+
+    return _scan(
+        client, conn,
+        key=SENT_BACKFILL_KEY,
+        scope={},
+        base_query=config.SENT_QUERY,
+        newest=repo.newest_sent_date(conn),
+        known=repo.sent_message_ids(conn),
+        save=save,
+        headers=config.SENT_HEADERS,
+        stage_labels=("Listing new sent mail", "Listing sent mail (full listing)", "Reading recipients"),
+        on_progress=on_progress, on_stage=on_stage, sleep=sleep,
+        now=time.time() if now is None else now,
     )
 
 
@@ -65,7 +189,25 @@ def fetch_metadata(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> Progress:
-    """Fetch and save headers in paced batches. Failed IDs are retried in the next batch."""
+    """Fetch and save received-mail headers in paced batches."""
+
+    def save(messages: list[dict]) -> None:
+        repo.save_messages(conn, (parse_message(m) for m in messages))
+
+    return _fetch(client, ids, save, on_progress=on_progress, sleep=sleep, clock=clock)
+
+
+def _fetch(
+    client: GmailClient,
+    ids: list[str],
+    save: Callable[[list[dict]], None],
+    *,
+    headers: list[str] | None = None,
+    on_progress: ProgressCallback | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> Progress:
+    """Fetch in paced batches and save each batch. Failed IDs are retried in the next batch."""
     pacer = AdaptivePacer()
     queue = deque(ids)
     attempts: Counter = Counter()
@@ -74,9 +216,9 @@ def fetch_metadata(
     while queue:
         chunk = [queue.popleft() for _ in range(min(config.BATCH_SIZE, len(queue)))]
         started = clock()
-        result = client.get_metadata(chunk)
+        result = client.get_metadata(chunk, headers=headers)
 
-        repo.save_messages(conn, (parse_message(m) for m in result.messages))
+        save(result.messages)
         if result.fatal:
             raise result.fatal  # e.g. login revoked: stop instead of retrying for hours
 
@@ -90,10 +232,12 @@ def fetch_metadata(
         # Deleted-since-listing messages count as done: there's nothing to fetch.
         progress.done += len(chunk) - len(result.failed)
         progress.pace = pacer.record(rate_limited=result.rate_limited)
+        progress.rate_limited_batches += result.rate_limited
         if on_progress:
             on_progress(progress)
 
-        wait = progress.pace - (clock() - started)
+        # Gmail's Retry-After, when sent, is a minimum wait for the next batch.
+        wait = max(progress.pace, result.retry_after) - (clock() - started)
         if queue and wait > 0:
             sleep(wait)
 

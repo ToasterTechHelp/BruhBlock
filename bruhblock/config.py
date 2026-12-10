@@ -37,17 +37,40 @@ PARSE_VERSION = 3
 SCAN_QUERY = "newer_than:{days}d -in:sent -in:drafts -in:chats"
 DEFAULT_SCAN_DAYS = 365
 
+# Sent folder (one-time scan, then incremental): recipient addresses only.
+SENT_QUERY = "in:sent"
+SENT_HEADERS = ["To", "Cc", "Bcc"]
+
 # ---------------------------------------------------------------- fetch pacing
-# Gmail enforces a per-user, per-minute quota (messages.get costs 5 units) and
-# limits concurrent requests. Pacing adapts instead of guessing the limit.
+# Gmail enforces a per-user quota of 15,000 "units" per minute; messages.get
+# costs 5 units. Once the minute's budget is spent, every request fails until
+# the window resets, so pacing aims just under the budget instead of probing
+# past it, and backs off moderately (not sharply) when Gmail still pushes back.
 
 BATCH_SIZE = 25
-PACE_START = 1.0  # seconds between batches at the start
-PACE_MIN = 0.2
-PACE_MAX = 60.0
-PACE_SPEEDUP = 0.9  # interval multiplier after a clean batch
-PACE_SLOWDOWN = 2.0  # interval multiplier after a rate-limited batch
+QUOTA_UNITS_PER_MINUTE = 15_000
+GET_COST_UNITS = 5
+QUOTA_TARGET = 0.8  # aim for 80% of the budget: room for list calls and clock drift
+PACE_MAX = 60.0  # seconds between batches, upper bound
+PACE_SPEEDUP = 0.8  # interval multiplier after a clean batch
+PACE_SLOWDOWN = 1.5  # interval multiplier after a rate-limited batch
+RETRY_AFTER_MAX = 60.0  # cap on a Retry-After value from Gmail
 MAX_ATTEMPTS = 10  # per message, before giving up until the next scan
+
+# Incremental scans re-list from this long before the newest cached message.
+INCREMENTAL_OVERLAP_SECONDS = 24 * 3600
+# A full listing repeats this often, to find mail that appears late with an older
+# received date (moved out of Spam, restored from Trash), which `after:` misses.
+FULL_LISTING_DAYS = 30
+
+# ---------------------------------------------------------------- review page
+
+HOST = "127.0.0.1"  # never 0.0.0.0: the app must not be reachable from the network
+PORT = 8765
+RATE_WINDOW_DAYS = 90  # emails/week is measured over this window
+TRANSACTIONAL_SHARE = 0.5  # company is "likely transactional" if this share of its mail looks it
+VISIT_GAP_HOURS = 6  # server starts closer together than this count as the same visit
+SIGN_IN_TIMEOUT_SECONDS = 300
 
 # ---------------------------------------------------------------- unsubscribing (Phase 2)
 

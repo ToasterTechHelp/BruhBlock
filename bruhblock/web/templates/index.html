@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_status.html" %}
+
+{% if own_domains is none %}
+<article class="notice">
+  <strong>Which domains are yours?</strong>
+  <p>If you use your own domain for aliases (like <code>shopname@yourdomain</code>), list it here so
+  each company's aliases show up. Leave empty if you only use your Gmail address.
+  {% if suggested %}Guessed from your mail: domains that receive email at many different names.{% endif %}</p>
+  <form hx-post="/settings/domains" hx-target="#domains-msg">
+    <fieldset role="group">
+      <input name="domains" value="{{ suggested|join(', ') }}" placeholder="yourdomain.com, other.org">
+      <button type="submit">Save</button>
+    </fieldset>
+    <span id="domains-msg"></span>
+  </form>
+</article>
+{% endif %}
+
+<form id="filters" hx-get="/table" hx-target="#table" hx-include="#table-state"
+      hx-trigger="change, keyup changed delay:300ms from:#q, submit" onsubmit="return false">
+  <fieldset role="group">
+    <select name="view" aria-label="View">
+      {% for key, label in views.items() %}
+      <option value="{{ key }}" {% if key == view %}selected{% endif %}>{{ label }} ({{ counts[key] }})</option>
+      {% endfor %}
+    </select>
+    <input id="q" name="q" type="search" value="{{ q }}" placeholder="Search companies">
+  </fieldset>
+</form>
+
+<div id="table" hx-get="/table" hx-trigger="review-changed from:body" hx-include="#filters,#table-state">
+  {% include "_table.html" %}
+</div>
+{% endblock %}

@@ -29,8 +29,9 @@ def test_gmail_sign_in_is_blocked():
         lambda: socket.getaddrinfo("example.com", 443),
         lambda: socket.socket().connect(("93.184.215.14", 443)),
         lambda: socket.socket().connect_ex(("93.184.215.14", 443)),
+        lambda: socket.socket().connect(("localhost", 443)),  # needs DNS: blocked too
     ],
-    ids=["create_connection", "dns", "connect", "connect_ex"],
+    ids=["create_connection", "dns", "connect", "connect_ex", "connect_by_name"],
 )
 def test_network_is_blocked(attempt):
     with pytest.raises(RuntimeError):
