@@ -6,7 +6,6 @@ requires-python = ">=3.12"
 dependencies = [
     "google-api-python-client>=2.150",
     "google-auth-oauthlib>=1.2",
-    "rich>=13.9",
     "tldextract>=5.1",
 ]
 
@@ -14,3 +13,7 @@ dependencies = [
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

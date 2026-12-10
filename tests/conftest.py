@@ -1,63 +1,41 @@
-"""Shared test setup. Guarantees tests never touch real data or Gmail."""
+"""Shared test setup. Guarantees tests never touch real data, Gmail or the network."""
 
-import sys
-import time
-from pathlib import Path
+import socket
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-import scan  # noqa: E402
+from bruhblock import config
+from bruhblock.db import connection
+from bruhblock.gmail import auth
 
 
 @pytest.fixture(autouse=True)
 def isolate_from_real_data(tmp_path, monkeypatch):
-    """Point every file the app uses at a temp dir and forbid real Gmail logins."""
-    monkeypatch.setattr(scan, "DB_FILE", tmp_path / "test.db")
-    monkeypatch.setattr(scan, "TOKEN_FILE", tmp_path / "token.json")
-    monkeypatch.setattr(scan, "CREDENTIALS_FILE", tmp_path / "credentials.json")
+    # Every file the app uses points into a temp dir.
+    data = tmp_path / "data"
+    monkeypatch.setattr(config, "DATA_DIR", data)
+    monkeypatch.setattr(config, "DB_FILE", data / "bruhblock.db")
+    monkeypatch.setattr(config, "TOKEN_FILE", data / "token.json")
+    monkeypatch.setattr(config, "CREDENTIALS_FILE", data / "credentials.json")
+    monkeypatch.setattr(config, "KEEP_FILE", data / "keep.json")
 
+    # No real Gmail sign-in.
     def no_real_gmail(*args, **kwargs):
-        raise RuntimeError("Tests must not connect to Gmail; use a fake service.")
+        raise RuntimeError("Tests must not connect to Gmail; use tests/fakes.")
 
-    monkeypatch.setattr(scan, "get_service", no_real_gmail)
-    monkeypatch.setattr(scan, "build", no_real_gmail)
+    monkeypatch.setattr(auth, "get_credentials", no_real_gmail)
+    monkeypatch.setattr(auth, "build_service", no_real_gmail)
+
+    # No outbound network at all.
+    def no_network(*args, **kwargs):
+        raise RuntimeError("Tests must not use the network.")
+
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    monkeypatch.setattr(socket, "create_connection", no_network)
 
 
 @pytest.fixture
 def db():
-    conn = scan.open_db()
+    conn = connection.connect()
     yield conn
     conn.close()
-
-
-def fake_message(
-    msg_id,
-    from_header,
-    to="me@example.com",
-    *,
-    list_unsub="",
-    unsub_post="",
-    labels=("INBOX", "CATEGORY_PROMOTIONS"),
-    hours_ago=1,
-    extra_headers=(),
-):
-    """Build a dict shaped like a Gmail API messages.get(format='metadata') response."""
-    headers = [
-        {"name": "From", "value": from_header},
-        {"name": "To", "value": to},
-        {"name": "Subject", "value": f"Subject {msg_id}"},
-    ]
-    if list_unsub:
-        headers.append({"name": "List-Unsubscribe", "value": list_unsub})
-    if unsub_post:
-        headers.append({"name": "List-Unsubscribe-Post", "value": unsub_post})
-    headers.extend({"name": n, "value": v} for n, v in extra_headers)
-    return {
-        "id": str(msg_id),
-        "threadId": f"t{msg_id}",
-        "internalDate": str(int((time.time() - hours_ago * 3600) * 1000)),
-        "labelIds": list(labels),
-        "payload": {"headers": headers},
-    }
