@@ -25,16 +25,17 @@ class FakeGmailClient:
         self.rate_limit = rate_limit
         self.fatal_on = fatal_on
         self.batches: list[list[str]] = []
+        self.last_query: str | None = None
 
     @classmethod
     def with_ids(cls, ids, **kwargs):
-        return cls({i: fake_message(i, f"s{i} <s{i}@shop.com>") for i in ids}, **kwargs)
+        return cls({i: fake_message(i) for i in ids}, **kwargs)
 
     def list_message_ids(self, query: str) -> list[str]:
         self.last_query = query
         return list(self.messages)
 
-    def get_metadata(self, ids, headers=None) -> BatchResult:
+    def get_metadata(self, ids) -> BatchResult:
         self.batches.append(list(ids))
         result = BatchResult()
         for mid in ids:
@@ -54,12 +55,15 @@ class FakeGmailClient:
 # ---------------------------------------------------------------- googleapiclient-level fake
 
 
-class _Request:
-    def __init__(self, kind, kwargs, service):
-        self.kind, self.kwargs, self.service = kind, kwargs, service
+class _ListRequest:
+    def __init__(self, service):
+        self.service = service
 
     def execute(self, num_retries=0):
-        return self.service.pages.pop(0)
+        page = self.service.pages.pop(0)
+        if isinstance(page, Exception):
+            raise page
+        return page
 
 
 class _Batch:
@@ -84,7 +88,7 @@ class FakeGoogleService:
     """Mimics service.users().messages().list/get and new_batch_http_request."""
 
     def __init__(self, pages=None, outcomes=None, batch_raises=None):
-        self.pages = list(pages or [])  # responses returned by successive list() calls
+        self.pages = list(pages or [])  # successive list() responses; an Exception is raised
         self.outcomes = outcomes or {}  # id -> Exception to deliver to the batch callback
         self.batch_raises = batch_raises
         self.list_calls: list[dict] = []
@@ -97,10 +101,10 @@ class FakeGoogleService:
 
     def list(self, **kwargs):
         self.list_calls.append(kwargs)
-        return _Request("list", kwargs, self)
+        return _ListRequest(self)
 
     def get(self, **kwargs):
-        return _Request("get", kwargs, self)
+        return None  # only added to a batch, never executed directly
 
     def new_batch_http_request(self, callback):
         return _Batch(callback, self)

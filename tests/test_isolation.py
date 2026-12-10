@@ -1,6 +1,7 @@
 """The safety net itself: tests must never reach real data, Gmail or the network."""
 
 import socket
+from pathlib import Path
 
 import pytest
 
@@ -8,9 +9,12 @@ from bruhblock import config
 from bruhblock.gmail import auth
 
 
-def test_data_paths_point_to_temp_dir(tmp_path):
-    for path in (config.DB_FILE, config.TOKEN_FILE, config.CREDENTIALS_FILE, config.KEEP_FILE):
-        assert tmp_path in path.parents
+def test_every_config_path_except_code_root_points_to_temp_dir(tmp_path):
+    # Scans all Path settings, so a data file added later can't slip through.
+    paths = {n: v for n, v in vars(config).items() if isinstance(v, Path) and n != "ROOT"}
+    assert {"DATA_DIR", "DB_FILE", "TOKEN_FILE", "CREDENTIALS_FILE", "KEEP_FILE"} <= paths.keys()
+    for name, path in paths.items():
+        assert tmp_path in path.parents, f"config.{name} still points at real data: {path}"
 
 
 def test_gmail_sign_in_is_blocked():

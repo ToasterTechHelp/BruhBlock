@@ -46,6 +46,16 @@ def test_list_handles_no_results():
     assert GmailClient(FakeGoogleService(pages=[{}])).list_message_ids("q") == []
 
 
+def test_list_raises_access_error_when_login_revoked():
+    with pytest.raises(GmailAccessError):
+        GmailClient(FakeGoogleService(pages=[http_error(401)])).list_message_ids("q")
+
+
+def test_whole_batch_auth_failure_is_fatal():
+    result = GmailClient(FakeGoogleService(batch_raises=http_error(401))).get_metadata(["1"])
+    assert isinstance(result.fatal, GmailAccessError) and not result.failed
+
+
 def test_batch_separates_found_missing_and_retryable():
     service = FakeGoogleService(outcomes={"2": http_error(404), "3": http_error(429), "4": http_error(500)})
     result = GmailClient(service).get_metadata(["1", "2", "3", "4"])

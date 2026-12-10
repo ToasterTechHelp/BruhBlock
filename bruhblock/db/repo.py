@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 from collections.abc import Iterable
 
@@ -9,32 +10,25 @@ from bruhblock import config
 from bruhblock.core.parsing import MessageRecord
 
 
+def _message_row(r: MessageRecord) -> dict:
+    row = dataclasses.asdict(r)
+    row["recipients"] = ",".join(r.recipients)
+    row["labels"] = ",".join(r.labels)
+    row["one_click"] = int(r.one_click)
+    row["schema"] = row.pop("parse_version")
+    return row
+
+
+_COLUMNS = [f.name for f in dataclasses.fields(MessageRecord) if f.name != "parse_version"] + ["schema"]
+_INSERT = (
+    f"INSERT OR REPLACE INTO messages ({', '.join(_COLUMNS)}) "
+    f"VALUES ({', '.join(':' + c for c in _COLUMNS)})"
+)
+
+
 def save_messages(conn: sqlite3.Connection, records: Iterable[MessageRecord]) -> int:
-    rows = [
-        (
-            r.id,
-            r.thread_id,
-            r.internal_date,
-            r.from_name,
-            r.from_addr,
-            r.from_domain,
-            ",".join(r.recipients),
-            r.list_unsub,
-            int(r.one_click),
-            ",".join(r.labels),
-            r.subject,
-            r.list_id,
-            r.auth_results,
-            r.parse_version,
-        )
-        for r in records
-    ]
-    conn.executemany(
-        "INSERT OR REPLACE INTO messages (id, thread_id, internal_date, from_name, from_addr,"
-        " from_domain, recipients, list_unsub, one_click, labels, subject, list_id,"
-        " auth_results, schema) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        rows,
-    )
+    rows = [_message_row(r) for r in records]
+    conn.executemany(_INSERT, rows)
     conn.commit()  # commit per batch so an interrupted scan loses nothing
     return len(rows)
 

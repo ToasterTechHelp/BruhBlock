@@ -1,4 +1,8 @@
-"""Thin wrapper over the Gmail API. The only place that issues Gmail requests."""
+"""Thin wrapper over the Gmail API. The only place that issues Gmail requests.
+
+Callers only ever see GmailAccessError for access problems (expired or revoked
+login, missing permission); every request goes through the same error rules.
+"""
 
 from __future__ import annotations
 
@@ -49,20 +53,22 @@ class GmailClient:
         ids: list[str] = []
         page_token = None
         while True:
-            resp = (
-                self._service.users()
-                .messages()
-                .list(userId="me", q=query, maxResults=500, pageToken=page_token)
-                .execute(num_retries=5)  # retries 429/5xx with backoff
+            request = self._service.users().messages().list(
+                userId="me", q=query, maxResults=500, pageToken=page_token
             )
+            try:
+                resp = request.execute(num_retries=5)  # retries 429/5xx with backoff
+            except HttpError as exc:
+                if classify_error(exc) == "fatal":
+                    raise GmailAccessError(str(exc)) from exc
+                raise
             ids.extend(m["id"] for m in resp.get("messages", []))
             page_token = resp.get("nextPageToken")
             if not page_token:
                 return ids
 
-    def get_metadata(self, ids: list[str], headers: list[str] | None = None) -> BatchResult:
+    def get_metadata(self, ids: list[str]) -> BatchResult:
         """Fetch header metadata for up to ~50 messages in one batch request."""
-        headers = headers or config.METADATA_HEADERS
         result = BatchResult()
 
         def on_response(request_id, response, exception):
@@ -83,15 +89,14 @@ class GmailClient:
             batch.add(
                 self._service.users()
                 .messages()
-                .get(userId="me", id=mid, format="metadata", metadataHeaders=headers),
+                .get(userId="me", id=mid, format="metadata", metadataHeaders=config.METADATA_HEADERS),
                 request_id=mid,
             )
         try:
             batch.execute()
-        except HttpError as exc:
-            if classify_error(exc) == "fatal":
+        except Exception as exc:  # the whole batch request failed
+            kind = classify_error(exc)
+            if kind == "fatal":
                 return BatchResult(fatal=GmailAccessError(str(exc)))
-            return BatchResult(failed=list(ids), rate_limited=classify_error(exc) == "rate_limited")
-        except Exception:  # network hiccup: retry, but it isn't a reason to slow down
-            return BatchResult(failed=list(ids))
+            return BatchResult(failed=list(ids), rate_limited=kind == "rate_limited")
         return result

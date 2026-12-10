@@ -42,7 +42,8 @@ def catch_up(
     on_progress: ProgressCallback | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> ScanResult:
-    days = days or config.DEFAULT_SCAN_DAYS
+    if days is None:
+        days = config.DEFAULT_SCAN_DAYS
     ids = client.list_message_ids(config.SCAN_QUERY.format(days=days))
     known = repo.current_message_ids(conn)
     new_ids = [i for i in ids if i not in known]
@@ -60,13 +61,12 @@ def fetch_metadata(
     conn: sqlite3.Connection,
     ids: list[str],
     *,
-    pacer: AdaptivePacer | None = None,
     on_progress: ProgressCallback | None = None,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> Progress:
     """Fetch and save headers in paced batches. Failed IDs are retried in the next batch."""
-    pacer = pacer or AdaptivePacer()
+    pacer = AdaptivePacer()
     queue = deque(ids)
     attempts: Counter = Counter()
     progress = Progress(total=len(ids))

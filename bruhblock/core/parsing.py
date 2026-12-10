@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from dataclasses import dataclass
 from email.utils import getaddresses, parseaddr
-from enum import StrEnum
 
 import tldextract
 
@@ -32,15 +32,8 @@ class MessageRecord:
     subject: str
     list_id: str
     auth_results: str  # Gmail's own Authentication-Results header only (see gmail_auth_results)
+    raw_headers: str  # JSON list of [name, value], in message order
     parse_version: int
-
-
-class UnsubMethod(StrEnum):
-    ONE_CLICK = "one-click"
-    LINK_AND_MAILTO = "link+mailto"
-    MAILTO = "mailto"
-    WEB_LINK = "web link"
-    NONE = "none"
 
 
 def registrable_domain(host: str) -> str:
@@ -51,20 +44,6 @@ def registrable_domain(host: str) -> str:
 def is_one_click(list_unsub: str, unsub_post: str) -> bool:
     """RFC 8058 needs the POST header and an https URL in List-Unsubscribe."""
     return "one-click" in unsub_post.lower() and "https://" in list_unsub.lower()
-
-
-def unsub_method(list_unsub: str, one_click: bool) -> UnsubMethod:
-    lu = list_unsub.lower()
-    if one_click:
-        return UnsubMethod.ONE_CLICK
-    has_mailto, has_http = "mailto:" in lu, "http" in lu
-    if has_mailto and has_http:
-        return UnsubMethod.LINK_AND_MAILTO
-    if has_mailto:
-        return UnsubMethod.MAILTO
-    if has_http:
-        return UnsubMethod.WEB_LINK
-    return UnsubMethod.NONE
 
 
 def gmail_auth_results(values: list[str]) -> str:
@@ -80,9 +59,10 @@ def gmail_auth_results(values: list[str]) -> str:
 
 
 def parse_message(msg: dict) -> MessageRecord:
+    raw = [(h["name"], h["value"]) for h in msg.get("payload", {}).get("headers", [])]
     headers: dict[str, list[str]] = defaultdict(list)
-    for h in msg.get("payload", {}).get("headers", []):
-        headers[h["name"].lower()].append(h["value"])
+    for name, value in raw:
+        headers[name.lower()].append(value)
 
     def first(name: str) -> str:
         return headers[name][0] if headers[name] else ""
@@ -109,5 +89,6 @@ def parse_message(msg: dict) -> MessageRecord:
         subject=first("subject"),
         list_id=first("list-id"),
         auth_results=gmail_auth_results(headers["authentication-results"]),
+        raw_headers=json.dumps(raw),
         parse_version=config.PARSE_VERSION,
     )

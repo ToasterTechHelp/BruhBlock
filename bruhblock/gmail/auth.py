@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from google.auth.exceptions import RefreshError
@@ -18,20 +17,17 @@ class AuthError(Exception):
     pass
 
 
-def token_covers(token_path: Path, scopes: list[str]) -> bool:
-    """True if the saved login was granted every requested scope.
+def load_saved_login(token_path: Path, scopes: list[str]) -> Credentials | None:
+    """The saved login if it was granted every requested scope, else None.
 
-    Read the scopes stored in the file itself: passing `scopes` to
-    Credentials.from_authorized_user_file overwrites them, which would make a
-    read-only token look like it has write access.
+    Never pass `scopes` to from_authorized_user_file: it would overwrite the
+    scopes saved in the file, making a read-only login look like it has write access.
     """
     try:
-        saved = json.loads(token_path.read_text()).get("scopes") or []
-    except (OSError, ValueError):
-        return False
-    if isinstance(saved, str):
-        saved = saved.split()
-    return set(scopes) <= set(saved)
+        creds = Credentials.from_authorized_user_file(str(token_path))
+    except (OSError, ValueError):  # missing or corrupt
+        return None
+    return creds if creds.has_scopes(scopes) else None
 
 
 def get_credentials(scopes: list[str] | None = None) -> Credentials:
@@ -43,9 +39,7 @@ def get_credentials(scopes: list[str] | None = None) -> Credentials:
             "client ID of type 'Desktop app' and save its JSON there."
         )
 
-    creds = None
-    if config.TOKEN_FILE.exists() and token_covers(config.TOKEN_FILE, scopes):
-        creds = Credentials.from_authorized_user_file(str(config.TOKEN_FILE))
+    creds = load_saved_login(config.TOKEN_FILE, scopes)
 
     if creds and creds.expired and creds.refresh_token:
         try:

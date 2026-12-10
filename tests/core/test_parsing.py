@@ -1,7 +1,9 @@
+import json
+
 import pytest
 
 from bruhblock import config
-from bruhblock.core.parsing import UnsubMethod, parse_message, registrable_domain, unsub_method
+from bruhblock.core.parsing import parse_message, registrable_domain
 from tests.fakes.factories import ONE_CLICK_POST, fake_message
 
 # ---------------------------------------------------------------- one-click detection
@@ -24,20 +26,6 @@ def test_no_one_click_with_only_mailto():
 def test_no_one_click_over_plain_http():
     m = fake_message(1, list_unsub="<http://shop.com/u>", unsub_post=ONE_CLICK_POST)
     assert not parse_message(m).one_click
-
-
-@pytest.mark.parametrize(
-    "list_unsub, one_click, expected",
-    [
-        ("<https://x.com/u>", True, UnsubMethod.ONE_CLICK),
-        ("<https://x.com/u>, <mailto:u@x.com>", False, UnsubMethod.LINK_AND_MAILTO),
-        ("<mailto:u@x.com>", False, UnsubMethod.MAILTO),
-        ("<https://x.com/u>", False, UnsubMethod.WEB_LINK),
-        ("", False, UnsubMethod.NONE),
-    ],
-)
-def test_unsub_method(list_unsub, one_click, expected):
-    assert unsub_method(list_unsub, one_click) == expected
 
 
 # ---------------------------------------------------------------- fields
@@ -101,6 +89,11 @@ def test_no_auth_header_gives_empty_auth_results():
 def test_parse_version_read_at_call_time(monkeypatch):
     monkeypatch.setattr(config, "PARSE_VERSION", 99)
     assert parse_message(fake_message(1)).parse_version == 99
+
+
+def test_raw_headers_kept_in_order():
+    m = fake_message(1, "a@shop.com", to="me@example.com")
+    assert json.loads(parse_message(m).raw_headers)[:2] == [["From", "a@shop.com"], ["To", "me@example.com"]]
 
 
 def test_missing_headers_do_not_crash():

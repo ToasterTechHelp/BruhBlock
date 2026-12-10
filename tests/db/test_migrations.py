@@ -20,28 +20,49 @@ CREATE INDEX idx_date ON messages(internal_date);
 
 def test_fresh_database_gets_latest_version(db):
     latest = connection.migrations()[-1][0]
-    assert db.execute("PRAGMA user_version").fetchone()[0] == latest
+    assert connection.schema_version(db) == latest
     cols = {r[1] for r in db.execute("PRAGMA table_info(messages)")}
     assert {"id", "from_addr", "list_id", "auth_results", "schema"} <= cols
 
 
-def test_existing_scan_py_database_is_adopted_with_data_intact():
+def scan_py_database(rows):
+    """A database exactly as the final scan.py left it: (id, auth_results, schema) rows."""
     config.DB_FILE.parent.mkdir(parents=True)
     old = sqlite3.connect(config.DB_FILE)
     old.executescript(SCAN_PY_SCHEMA)
-    old.execute("INSERT INTO messages (id, from_addr, schema) VALUES ('m1', 'a@shop.com', ?)",
-                (config.PARSE_VERSION,))
+    old.executemany(
+        "INSERT INTO messages (id, from_addr, auth_results, schema) VALUES (?, 'a@shop.com', ?, ?)", rows
+    )
     old.commit()
     old.close()
+    return connection.connect()
 
-    conn = connection.connect()
+
+def test_existing_scan_py_database_is_adopted_with_data_intact():
+    conn = scan_py_database([("m1", "mx.google.com; dmarc=pass", 2)])
     assert conn.execute("SELECT from_addr FROM messages WHERE id='m1'").fetchone() == ("a@shop.com",)
-    assert repo.current_message_ids(conn) == {"m1"}  # no re-scan needed
-    assert conn.execute("PRAGMA user_version").fetchone()[0] >= 1
+    assert repo.current_message_ids(conn) == {"m1"}  # upgraded locally, no re-fetch
+    assert connection.schema_version(conn) == connection.migrations()[-1][0]
+
+
+def test_migration_002_applies_trusted_auth_rule_without_refetching():
+    gmail = "mx.google.com; dkim=pass; dmarc=pass"
+    conn = scan_py_database([
+        ("single", gmail, 2),
+        ("forwarded", gmail + "\nmx.cloudflare.net; dmarc=pass", 2),
+        ("forged-below", "relay.example; dmarc=fail\nmx.google.com; dmarc=pass", 2),
+        ("folded", gmail + "\n  dmarc=pass", 2),  # ambiguous split: keep for re-fetch
+        ("very-old", "", None),
+    ])
+    rows = dict(conn.execute("SELECT id, auth_results FROM messages"))
+    assert rows["single"] == gmail
+    assert rows["forwarded"] == gmail
+    assert rows["forged-below"] == ""
+    assert repo.current_message_ids(conn) == {"single", "forwarded", "forged-below"}
 
 
 def test_migrating_twice_is_a_no_op(db):
-    before = db.execute("PRAGMA user_version").fetchone()[0]
+    before = connection.schema_version(db)
     assert connection.migrate(db) == before
 
 
@@ -54,7 +75,7 @@ def test_failed_migration_rolls_back(tmp_path):
     with pytest.raises(sqlite3.Error):
         connection.migrate(conn, mig)
     conn.rollback()
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert connection.schema_version(conn) == 1
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert tables == {"a"}
 

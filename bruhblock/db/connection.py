@@ -17,6 +17,10 @@ MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 _NAME = re.compile(r"^(\d{3})_[\w-]+\.sql$")
 
 
+def schema_version(conn: sqlite3.Connection) -> int:
+    return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
 def migrations(directory: Path = MIGRATIONS_DIR) -> list[tuple[int, Path]]:
     found = []
     for path in directory.iterdir():
@@ -30,7 +34,7 @@ def migrations(directory: Path = MIGRATIONS_DIR) -> list[tuple[int, Path]]:
 
 
 def migrate(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> int:
-    current = conn.execute("PRAGMA user_version").fetchone()[0]
+    current = schema_version(conn)
     for number, path in migrations(directory):
         if number <= current:
             continue
@@ -41,10 +45,9 @@ def migrate(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> int:
     return current
 
 
-def connect(path: Path | None = None) -> sqlite3.Connection:
-    path = path or config.DB_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+def connect() -> sqlite3.Connection:
+    config.DB_FILE.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(config.DB_FILE)
     conn.execute("PRAGMA journal_mode = WAL")  # lets the web page read while jobs write
     conn.execute("PRAGMA foreign_keys = ON")
     migrate(conn)
