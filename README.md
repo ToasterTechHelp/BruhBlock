@@ -30,7 +30,7 @@ You need Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 1. **Create Google API credentials** (one time, free):
    1. In the [Google Cloud Console](https://console.cloud.google.com/), create a
       project and enable the **Gmail API**.
-   2. Under *Google Auth Platform*, set up the OAuth consent screen. The user type
+   2. Under _Google Auth Platform_, set up the OAuth consent screen. The user type
       is **External**, and you add your own Gmail address as a **test user**.
    3. Create an **OAuth client ID** of type **Desktop app** and download its JSON.
    4. Save it as `data/credentials.json` in this folder. `data/` is gitignored;
@@ -48,7 +48,7 @@ Permissions requested: `gmail.readonly` (read headers) and `gmail.modify`
 (move to and from Trash). Never full mailbox access, which would also allow
 permanent deletes.
 
-While the Google project is in *Testing* mode, the sign-in expires every 7 days.
+While the Google project is in _Testing_ mode, the sign-in expires every 7 days.
 When it does, BruhBlock asks you to sign in again.
 
 ## Using it
@@ -62,19 +62,16 @@ When it does, BruhBlock asks you to sign in again.
 
 ## Files
 
-| Path | What |
-|---|---|
-| `data/` | Your credentials, login token, local database, keep-list backup (gitignored) |
-| `bruhblock/core/` | Pure logic (parsing, grouping, keep rules, safety checks) |
-| `bruhblock/gmail/` | The only code that talks to Google |
-| `bruhblock/services/` | Scans, unsubscribe, trash, undo (background jobs) |
-| `bruhblock/web/` | FastAPI app, templates, vendored Pico.css + htmx |
-| `PLAN.md` | Design, data model, safety rules, roadmap |
+| Path                  | What                                                                         |
+| --------------------- | ---------------------------------------------------------------------------- |
+| `data/`               | Your credentials, login token, local database, keep-list backup (gitignored) |
+| `bruhblock/core/`     | Pure logic (parsing, grouping, keep rules, safety checks)                    |
+| `bruhblock/gmail/`    | The only code that talks to Google                                           |
+| `bruhblock/services/` | Scans, unsubscribe, trash, undo (background jobs)                            |
+| `bruhblock/web/`      | FastAPI app, templates, vendored Pico.css + htmx                             |
 
 ## Development
 
 ```sh
 uv run pytest
 ```
-
-Tests never touch real Gmail, real data or the network: they use fakes in `tests/fakes/`.
