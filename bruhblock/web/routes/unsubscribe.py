@@ -49,13 +49,13 @@ def confirm_page(request: Request, conn=Depends(db)):
 
 @router.post("/unsubscribe/trash-preview", response_class=HTMLResponse)
 def trash_preview_start(request: Request, subs: list[int] = Form(...), trash: int = Form(0),
-                        conn=Depends(db)):
+                        fresh: int = Form(0), conn=Depends(db)):
     """The 'also trash their mail' checkbox: start (or drop) the trash preview."""
     sending = sum(p.state == unsub_core.SEND for p in action_jobs.plan(conn, repo.subscription_rows(conn, ids=subs)))
     if not trash:
         return render(request, "_trash_preview.html", job=None, sending=sending)
     try:
-        job_id = action_jobs.start_find_mail(request.app.state.actions, conn, subs)
+        job_id = action_jobs.start_find_mail(request.app.state.actions, conn, subs, fresh=bool(fresh))
     except action_jobs.Refused as exc:
         return _refused(exc)
     return _preview(request, conn, job_id, sending)

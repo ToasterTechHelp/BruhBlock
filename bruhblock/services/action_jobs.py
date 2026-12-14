@@ -14,7 +14,6 @@ restart resumes with only its unfinished items. Every run re-checks the plan
 from __future__ import annotations
 
 import sqlite3
-import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
@@ -107,21 +106,28 @@ def _start(runner: JobRunner, kind: str, params: dict, busy: str) -> int:
     return job_id
 
 
-def start_find_mail(runner: JobRunner, conn: sqlite3.Connection, sub_ids: list[int]) -> int:
+def start_find_mail(runner: JobRunner, conn: sqlite3.Connection, sub_ids: list[int],
+                    fresh: bool = False) -> int:
+    """Start the trash preview, or reuse the newest one for exactly these subscriptions
+    (finished or still going) unless `fresh` asks for a new search."""
     rows = _marked(conn, sub_ids)
+    if not fresh:
+        wanted = sorted(r.id for r in rows)
+        for job in repo.jobs_of_kind(conn, [FIND]):
+            if job.state in ("queued", "running", "done") and sorted(job.params.get("subs", [])) == wanted:
+                return job.id
     params = {"subs": [r.id for r in rows], "pairs": sorted(map(list, pairs_of(rows)))}
     return _start(runner, FIND, params, "Already searching for mail; wait for it to finish.")
 
 
 def check_preview(conn: sqlite3.Connection, find_job_id: int, sub_ids: list[int]) -> None:
-    """The trash preview must be finished, recent, and for exactly these subscriptions."""
+    """The trash preview must be finished and for exactly these subscriptions. Its age
+    doesn't matter: the run lists the mail again and trashes only what is in both."""
     job = repo.get_job(conn, find_job_id)
     if job is None or job.kind != FIND or job.state != "done":
         raise Refused("The trash preview isn't finished. Wait for it, or untick 'also trash'.")
     if sorted(job.params.get("subs", [])) != sorted(set(sub_ids)):
         raise Refused("The ticked subscriptions changed since the preview. Reload and preview again.")
-    if time.time() - (job.finished_at or 0) > config.TRASH_PREVIEW_MAX_AGE_MINUTES * 60:
-        raise Refused("The trash preview is too old. Untick and tick 'also trash' to search again.")
 
 
 def start_unsubscribe(runner: JobRunner, conn: sqlite3.Connection, sub_ids: list[int],

@@ -137,21 +137,30 @@ def test_unsubscribe_and_trash_after_preview(db, posts, gmail):
         action_jobs.start_undo(SyncRunner(), db, job_id)  # nothing left in Trash from it
 
 
-def test_trash_preview_must_match_and_be_fresh(db, posts, gmail):
+def test_trash_preview_must_match_but_never_expires(db, posts, gmail):
     setup(db, mail(1), mail(2, "b@shop.com"))
     ids = tick(db, key())
     find_job = preview(db, gmail, ids)
     more = tick(db, key("b@shop.com"))
     with pytest.raises(action_jobs.Refused, match="changed"):
         action_jobs.check_preview(db, find_job, ids + more)
-    db.execute("UPDATE jobs SET finished_at = ? WHERE id = ?", (int(time.time()) - 2 * 3600, find_job))
+    db.execute("UPDATE jobs SET finished_at = ? WHERE id = ?", (int(time.time()) - 30 * 86400, find_job))
     db.commit()
-    with pytest.raises(action_jobs.Refused, match="too old"):
-        action_jobs.check_preview(db, find_job, ids)
+    action_jobs.check_preview(db, find_job, ids)  # a month-old preview is still accepted
     unfinished = repo.create_job(db, action_jobs.FIND, {"subs": ids})
     with pytest.raises(action_jobs.Refused, match="isn't finished"):
         action_jobs.check_preview(db, unfinished, ids)
     assert posts.sent == []
+
+
+def test_find_mail_reuses_the_preview_for_the_same_subscriptions(db, posts, gmail):
+    setup(db, mail(1), mail(2, "b@shop.com"))
+    ids = tick(db, key())
+    first = preview(db, gmail, ids)
+    assert action_jobs.start_find_mail(SyncRunner(), db, list(reversed(ids))) == first
+    assert action_jobs.start_find_mail(SyncRunner(), db, ids, fresh=True) != first
+    more = tick(db, key("b@shop.com"))
+    assert action_jobs.start_find_mail(SyncRunner(), db, ids + more) != first
 
 
 def test_resume_does_not_repeat_finished_items(db, posts, gmail):

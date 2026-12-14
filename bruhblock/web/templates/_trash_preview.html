@@ -12,6 +12,8 @@
 {% elif job.state == "done" %}
   <input type="hidden" name="find_job" value="{{ job.id }}">
   <p><strong>{{ total|num }} email{{ "s" if total != 1 }} will go to Trash.</strong> <small>{{ job.detail }}</small></p>
+  <p><small>Found {{ job.finished_at|ago }}. Mail that arrived since then isn't included.
+    <a href="#" hx-post="/unsubscribe/trash-preview" hx-include="#run" hx-vals='{"fresh": 1}' hx-target="#trash-area">Search again</a></small></p>
   {% for g in groups %}
   <details>
     <summary>{{ g.sender }} → {{ g.alias or "(not one of your addresses)" }}: {{ g.count|num }}</summary>

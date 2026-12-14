@@ -86,4 +86,3 @@ UNSUB_MAX_PARALLEL = 8  # across different hosts; one at a time per host
 # Per sender + alias, at most this many lists get a request (the newest); the rest are "covered".
 UNSUB_CAP_PER_SENDER = 5
 TRASH_CHUNK = 500  # message IDs per batchModify call (Gmail allows 1000)
-TRASH_PREVIEW_MAX_AGE_MINUTES = 60  # an older "find mail" preview must be redone before trashing

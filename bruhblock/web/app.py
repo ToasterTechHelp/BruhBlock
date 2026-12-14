@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -23,9 +24,21 @@ def _when(ms: int | None) -> str:
     return datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%d") if ms else ""
 
 
+def _ago(seconds: int | None) -> str:
+    """'5 minutes ago', '3 hours ago', '2 days ago' for a unix time in seconds."""
+    if not seconds:
+        return ""
+    mins = max(0, int(time.time() - seconds)) // 60
+    for size, unit in ((1440, "day"), (60, "hour"), (1, "minute")):
+        if mins >= size or size == 1:
+            n = mins // size
+            return f"{n} {unit}{'s' if n != 1 else ''} ago"
+
+
 def make_templates(csrf_token: str) -> Jinja2Templates:
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["day"] = _when
+    templates.env.filters["ago"] = _ago
     templates.env.filters["num"] = "{:,}".format
     templates.env.filters["sday"] = lambda s: _when(s * 1000 if s else None)  # seconds -> date
     templates.env.globals["csrf_token"] = csrf_token
